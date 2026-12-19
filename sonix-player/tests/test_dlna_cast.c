@@ -1,8 +1,9 @@
 // Drives the production cast path over real sockets. The Python side is the
 // renderer -- an SSDP responder, a device description, AVTransport and
 // ConnectionManager -- and then the television, fetching what it was told to
-// play. Only Wi-Fi's interface address is substituted; the media server, the
-// DIDL and the HTTP responses are the ones the device ships.
+// play. Wi-Fi's address and the renderer UUID path are substituted; the media
+// server, DIDL and HTTP responses are the ones the device ships. The separate
+// FLAC-to-WAV fallback is stubbed and is not covered here.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
