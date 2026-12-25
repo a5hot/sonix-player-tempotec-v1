@@ -13,23 +13,16 @@ of upstream (the player also fetches `v1.zip.part1/2` from it).
   merge, version (`1.9.0` -> `1.9.0.1`), release, firmware build, issue
 
 ## Not done yet
-1. Confirm the name. "Nur" is a working name: `system-info.json`, the
-   workflow, `test_base_build.py` and this folder carry it.
-2. On the fork: enable Issues, make `nur` the default branch (schedules and
-   `workflow_run` only work there), disable the web emulator workflow (its
-   timer would fail here every six hours).
-3. Optional `FORK_PUSH_KEY`: a deploy key with write access, stored as an
-   Actions secret. Without it a release that changes `.github/workflows` is
-   reported in an issue instead of built. Upstream has already changed them
-   since 1.8.0, so the next release will hit this. Needs the owner's OK.
-4. First release: `gh release create 1.8.0.1 --target nur`. Creating the tag
-   from a computer starts the firmware build and the image is attached to the
-   release. `nur-release.yml` itself has never run yet.
-5. First install is from the card (`v1.upt` in its root). Later ones are
+1. The name is settled: Nur. The fork has Issues on, `nur` as its default
+   branch, the web emulator workflow off, and a write deploy key whose private
+   half is only in the Actions secret `FORK_PUSH_KEY`.
+2. `nur-release.yml` has not merged a real upstream release yet. Watch the
+   first one.
+3. First install is from the card (`v1.upt` in its root). Later ones are
    offered by the player, because `ota-repo` now points at the fork.
-6. Nothing has been tried on a real V1. After it has: update PR #618, and only
+4. Nothing has been tried on a real V1. After it has: update PR #618, and only
    if the owner wants it, offer Armenian and the art view upstream.
-7. Ideas: an Armenian keyboard layout (search cannot type Armenian yet); Tag
+5. Ideas: an Armenian keyboard layout (search cannot type Armenian yet); Tag
    Manager pages have English texts written straight into the source.
 
 ## Building

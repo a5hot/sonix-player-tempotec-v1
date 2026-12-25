@@ -93,8 +93,9 @@ jobs:
   announce:
     if: >-
       github.event_name == 'workflow_run' &&
-      github.event.workflow_run.event == 'workflow_dispatch' &&
-      github.event.workflow_run.head_branch == 'nur'
+      ((github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'nur') ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch != 'main' &&
+        !startsWith(github.event.workflow_run.head_branch, 'arena/')))
     runs-on: ubuntu-24.04
     steps:
       - name: Say how the build went
