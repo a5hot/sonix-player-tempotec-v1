@@ -197,6 +197,19 @@ jobs:
           restore-keys: |
             v2-mips-target-${{ runner.os }}-
 
+      # WavPack took its .tar.bz2 archives down and left the .tar.xz ones. Tags
+      # up to 1.8.0.1 still ask for the old name and stop on a 404, so the same
+      # version is put there for them; tar goes by the content, not the name.
+      - name: Fetch WavPack for a tree that names its old archive
+        working-directory: sonix-player
+        run: |
+          set -euo pipefail
+          grep -q '^WAVPACK_TARBALL = .*\.tar\.bz2$' Makefile || exit 0
+          ver="$(sed -n 's/^WAVPACK_VER = //p' Makefile)"
+          [ -f "wavpack-$ver.tar.bz2" ] || wget -nv -O "wavpack-$ver.tar.bz2" \
+            "https://github.com/dbry/WavPack/releases/download/$ver/wavpack-$ver.tar.xz"
+          tar tf "wavpack-$ver.tar.bz2" "wavpack-$ver/configure"
+
       - name: Build TempoTec V1 target binaries
         working-directory: sonix-player
         run: make target -j"$(nproc)"
