@@ -874,6 +874,13 @@ void back_btn_force_hidden(bool hidden) {
 	back_btn_sync_visibility();
 }
 
+static bool chevron_player_hidden;
+
+void back_btn_player_hidden(bool hidden) {
+	chevron_player_hidden = hidden;
+	back_btn_sync_visibility();
+}
+
 void back_btn_hide_on_screen(lv_obj_t *screen, bool hidden) {
 	if (hidden) {
 		chevron_hidden_on = screen;
@@ -897,7 +904,7 @@ void back_btn_sync_visibility(void) {
 		return;
 	}
 	if (player_sheet_is_open()) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, chevron_player_hidden);
 		return;
 	}
 	if (page_has_no_chevron(lv_screen_active())) {
@@ -921,7 +928,7 @@ void back_btn_player_mode(bool in_player) {
 	if (chevron_forced_hidden) {
 		lv_obj_set_hidden(back_btn, true);
 	} else if (in_player) {
-		lv_obj_set_hidden(back_btn, false);
+		lv_obj_set_hidden(back_btn, chevron_player_hidden);
 	} else if (page_has_no_chevron(lv_screen_active())) {
 		lv_obj_set_hidden(back_btn, true);
 	}

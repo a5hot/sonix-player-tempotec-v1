@@ -12,6 +12,7 @@
 #include "src/gui/library/explicitmark.h"
 #include "src/gui/nowplaying/chapters.h"
 #include "src/gui/nowplaying/aamlayout.h"
+#include "src/gui/nowplaying/artview.h"
 #include "src/gui/nowplaying/cover.h"
 #include "src/gui/nowplaying/hiresbadge.h"
 #include "src/gui/nowplaying/hiresbadgeview.h"
@@ -1028,6 +1029,8 @@ static void paint_play_button(void) {
 					 album_tinted);
 }
 
+static void art_view_sync(void);
+
 static void apply_playback_status(audio_status_t status) {
 	bool playing = (status == AUDIO_STATUS_PLAYING);
 
@@ -1067,6 +1070,7 @@ static void apply_playback_status(audio_status_t status) {
 	// The status bar shows the same state, and told here rather than left to
 	// wait for its own five-second poll.
 	topbar_refresh_playback();
+	art_view_sync();
 
 	// Every route into and out of playing comes through here -- the button, the
 	// side keys, the end of a track, a remote, the poll putting the screen back
@@ -1506,6 +1510,13 @@ void player_set_cover_release_cb(void (*cb)(void)) { cover_release_cb = cb; }
 // several times a minute (every new on-air title), and re-decoding the same
 // station icon each time would be pointless work on the UI thread.
 static char cover_shown_path[512];
+
+// The album art view (artview.h): a tap on the middle of the sleeve brings the
+// picture up at the panel's width, and another puts it away. Its hooks are here
+// because what it shows is the player's; see art_view_open().
+static bool art_view_wanted; // Music > Display options
+static void art_view_backdrop(void);
+static void art_view_leave(bool animate);
 
 static void reload_cover(const char *filepath);
 
@@ -2637,6 +2648,10 @@ static void lyrics_commit(bool on) {
 
 // The shared player chevron returns to the layout before closing the player.
 bool player_lyrics_back(void) {
+	if (artview_is_open()) {
+		art_view_leave(true);
+		return true;
+	}
 	if (lyrics_offset_editing) {
 		popover_close();
 		return true;
@@ -5211,6 +5226,7 @@ static void reload_cover(const char *filepath) {
 		lv_image_set_src(studio_bg, NULL); // Studio's, or the V1's, points at the backdrop freed below
 	}
 	topbar_set_player_frost(NULL); // detach the borrowed image before freeing it
+	artview_forget_borrowed();
 	cover_free(&current_cover);
 	cover_free(&current_backdrop);
 	player_status_color_apply();
@@ -5245,6 +5261,7 @@ static void reload_cover(const char *filepath) {
 
 	lv_obj_invalidate(cover_panel);
 	lv_obj_invalidate(player_menu);
+	artview_set_path(filepath);
 
 	if (filepath && filepath[0]) {
 		backdrop_is_studio = layout_studio_now;
@@ -5452,6 +5469,8 @@ static void apply_cover_result(void) {
 		studio_refresh_cover();
 	}
 	// No artwork: the placeholder is already showing.
+	art_view_backdrop();
+	art_view_sync();
 
 	// The glass background follows the sleeve that just landed (or goes back to
 	// the wallpaper when there is none), whether or not the player is up.
@@ -5665,6 +5684,7 @@ static void refresh_now_playing(void) {
 		// The artwork is the station's own icon, downloaded when it started.
 		// An empty path simply leaves the radio placeholder up.
 		refresh_cover(state.live_cover);
+		art_view_sync();
 		return;
 	}
 
@@ -5720,6 +5740,7 @@ static void refresh_now_playing(void) {
 	lyrics_request(&state);
 
 	refresh_cover(file);
+	art_view_sync();
 }
 
 // The parts of the now-playing display a live stream changes while it runs:
@@ -7150,9 +7171,8 @@ static void repeat_btn_event_cb(lv_event_t *e) {
 	update_repeat_button();
 }
 
-static void progress_slider_event_cb(lv_event_t *e) {
-	lv_event_code_t code = lv_event_get_code(e);
-
+// A finger on the bar: the page's own, or the album art view's.
+static void progress_scrub(lv_event_code_t code, int value) {
 	if (code == LV_EVENT_PRESSED) {
 		lv_timer_pause(progress_slider_timer); // the poll must not fight the finger
 		if (smooth_timer) {
@@ -7166,8 +7186,6 @@ static void progress_slider_event_cb(lv_event_t *e) {
 
 	if (code == LV_EVENT_RELEASED) {
 		lv_timer_resume(progress_slider_timer);
-
-		int value = lv_slider_get_value(progress_slider);
 
 		double seconds = view_seconds(value);
 
@@ -7184,19 +7202,20 @@ static void progress_slider_event_cb(lv_event_t *e) {
 	if (code == LV_EVENT_PRESS_LOST) {
 		// The press went away without a release -- another object took the
 		// focus, or the sheet was dragged shut under the finger. Nothing was
-		// seeked, but the clocks over the picture must come down.
+		// seeked, but the clocks over the picture must come down, and the poll
+		// this press stopped has to run again.
+		lv_timer_resume(progress_slider_timer);
 		aam_scrub_touch = false;
 		aam_scrub_apply(device_state_scrub_active(NULL));
 	}
 
 	if (code == LV_EVENT_VALUE_CHANGED) {
 		// While dragging, the left clock previews where the knob would land.
-		int value = lv_slider_get_value(progress_slider);
-
 		double seconds = view_seconds(value);
 
 		formatDoubleSeconds(seconds - view_start, progress_label_text, sizeof(progress_label_text));
 		lv_label_set_text(elapsed_label, progress_label_text);
+		artview_set_elapsed(progress_label_text);
 		if (layout_aam_now && aam_scrub_shown) {
 			aam_time_update();
 		}
@@ -7206,6 +7225,10 @@ static void progress_slider_event_cb(lv_event_t *e) {
 		// bars would stand still under the finger and only jump at the release.
 		wave_preview(seconds);
 	}
+}
+
+static void progress_slider_event_cb(lv_event_t *e) {
+	progress_scrub(lv_event_get_code(e), lv_slider_get_value(progress_slider));
 }
 
 // The poll: collects finished artwork and reconciles the UI with playback.
@@ -7237,6 +7260,7 @@ static void smooth_timer_cb(lv_timer_t *timer) {
 	if (value != lv_slider_get_value(progress_slider)) {
 		lv_slider_set_value(progress_slider, value, LV_ANIM_OFF);
 	}
+	artview_set_value(value);
 	wave_preview(seconds);
 	lyrics_follow(seconds);
 }
@@ -7651,7 +7675,7 @@ void player_sheet_open(bool animate) {
 	// chevron and the format line are aligned from. The chevron moves under
 	// it for the same reason (see apply_layout). The words follow the same
 	// setting as the sleeve, so they change nothing here either.
-	topbar_set_hidden(!(layout_aam_now || player_status_bar));
+	topbar_set_hidden(artview_is_open() || !(layout_aam_now || player_status_bar));
 	player_status_background_apply();
 	player_status_color_apply();
 	back_btn_player_top_inset(layout_aam_now ? aam_chevron_inset() : player_content_top());
@@ -7666,6 +7690,7 @@ static void sheet_hidden_anim_ready_cb(lv_anim_t *a) {
 	(void)a;
 	if (!sheet_open) {
 		lv_obj_set_hidden(player_screen, true);
+		art_view_leave(false); // it went off the screen with the page under it
 	}
 	// Whatever page the close landed on, the chevron's visibility is settled
 	// once more now that the last animation frame has run -- the fix for the
@@ -7698,6 +7723,7 @@ void player_sheet_close(bool animate) {
 		lv_obj_set_x(player_screen, sheet_width);
 		back_btn_translate(0);
 		lv_obj_set_hidden(player_screen, true);
+		art_view_leave(false);
 		back_btn_sync_visibility();
 		return;
 	}
@@ -7906,6 +7932,157 @@ void player_sheet_attach_drag(lv_obj_t *obj, bool opening) {
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_PRESSING, (void *)(uintptr_t)opening);
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_RELEASED, (void *)(uintptr_t)opening);
 	lv_obj_add_event_cb(obj, sheet_drag_cb, LV_EVENT_PRESS_LOST, (void *)(uintptr_t)opening);
+}
+
+// --- the album art view ---
+//
+// The page is artview.c's; what is here is what only the player can answer:
+// where the sleeve is, what is playing, and what a touch does.
+
+static lv_obj_t *top_edge_strip;
+
+static void art_view_sync(void) {
+	if (!artview_is_open()) {
+		return;
+	}
+	artview_state_t view = {
+		.artist = lv_label_get_text(song_artist_label),
+		.title = lv_label_get_text(song_title_label),
+		.elapsed = lv_label_get_text(elapsed_label),
+		.value = lv_slider_get_value(progress_slider),
+		.has_bar = !live_mode,
+		.can_seek = lv_obj_is_clickable(progress_slider),
+		.can_step = !live_transport_hidden,
+		.busy = connecting_shown,
+		.prev_icon = lv_image_get_src(prev_icon),
+		.play_icon = lv_image_get_src(play_btn_icon),
+		.next_icon = lv_image_get_src(next_icon),
+		.skip_icon_px = 34,
+		.disc = play_legacy,
+		.tinted = cover_tint && album_tone,
+		.accent = chrome_accent(),
+		.bar = progress_tint(),
+	};
+	artview_show(&view);
+}
+
+// The blur goes behind its controls when there is one the size of the screen
+// and the theme wants it; without, they stand on black.
+static void art_view_backdrop(void) {
+	bool wanted = current_backdrop.pixels && backdrop_is_full && backdrop_blur_wanted();
+	artview_set_backdrop(wanted ? &current_backdrop.dsc : NULL);
+}
+
+// The view has the whole panel. With the status bar asked for over the player
+// the page starts under it, so the view, and the strip the panels are pulled
+// down by, reach back up over the room it leaves.
+static int art_view_above;
+
+static void art_view_draw_size_cb(lv_event_t *e) { lv_event_set_ext_draw_size(e, art_view_above); }
+
+static void art_view_reach(int up) {
+	art_view_above = up;
+	lv_obj_set_overflow_visible(player_screen, up > 0);
+	lv_obj_refresh_ext_draw_size(player_screen);
+	lv_obj_set_y(top_edge_strip, -up);
+}
+
+static void art_view_open(void) {
+	if (artview_is_open() || !current_cover.pixels) {
+		return;
+	}
+	lv_obj_t *page = lv_obj_get_parent(artview_surface());
+	lv_obj_set_y(page, -player_content_top());
+	art_view_reach(player_content_top());
+	lv_obj_move_foreground(page);
+	lv_obj_move_foreground(top_edge_strip); // the pull from the top still works
+	artview_open(cover_shown_path, &current_cover.dsc);
+	art_view_backdrop();
+	art_view_sync();
+	back_btn_player_hidden(true);
+	topbar_set_hidden(true);
+}
+
+static void art_view_leave(bool animate) {
+	bool was_open = artview_is_open();
+	artview_close(animate);
+	if (!was_open) {
+		return;
+	}
+	back_btn_player_hidden(false);
+	art_view_reach(0);
+	if (sheet_open) {
+		topbar_set_hidden(!(layout_aam_now || player_status_bar));
+	}
+}
+
+static void art_view_dismiss(void) { art_view_leave(true); }
+
+static void art_view_play(void) { play_btn_event_cb(NULL); }
+
+// The sleeve as it is drawn, in whichever arrangement is up.
+static lv_obj_t *art_view_sleeve(void) {
+	if (layout_studio_now) {
+		return studio_cover && !lv_obj_is_hidden(studio_cover) ? studio_cover : NULL;
+	}
+	// Poster's picture runs on under the deck; what can be seen is the panel.
+	return layout_poster_now ? cover_panel : cover_art_group;
+}
+
+// A tap in the middle of the sleeve. On the panel, like every other gesture on
+// the artwork, and after them: a drag, a swipe to the words and the held press
+// that opens the queue have all had their say by the time a short click comes.
+static void art_view_tap_cb(lv_event_t *e) {
+	static lv_point_t down;
+	lv_indev_t *indev = lv_indev_active();
+	if (!indev) {
+		return;
+	}
+	if (lv_event_get_code(e) == LV_EVENT_PRESSED) {
+		lv_indev_get_point(indev, &down);
+		return;
+	}
+	lv_obj_t *sleeve = art_view_sleeve();
+	if (!art_view_wanted || !sheet_open || !sleeve || lyrics_progress > 0 || lyrics_swiped ||
+		player_sheet_drag_active()) {
+		return;
+	}
+	lv_point_t up;
+	lv_indev_get_point(indev, &up);
+	lv_area_t area;
+	lv_obj_get_coords(sleeve, &area);
+	// Album Art Max skips tracks with a double tap on either side third, so
+	// there only the middle one is free.
+	int across = layout_aam_now ? 100 / AAM_TAP_EDGE_SHARE : ARTVIEW_TAP_PCT;
+	if (artview_tapped_middle(&area, across, &down, &up)) {
+		art_view_open();
+	}
+}
+
+static void art_view_build(gui_config_t *cfg) {
+	static const artview_host_t host = {
+		.prev = player_screen_prev,
+		.play = art_view_play,
+		.next = player_screen_next,
+		.scrub = progress_scrub,
+		.dismiss = art_view_dismiss,
+	};
+	artview_build(player_screen, (int)cfg->screen_width, (int)cfg->screen_height, &host);
+	lv_obj_add_event_cb(player_screen, art_view_draw_size_cb, LV_EVENT_REFR_EXT_DRAW_SIZE, NULL);
+	player_sheet_attach_drag(artview_surface(), false); // pushing it right still puts the player away
+	lv_obj_add_event_cb(cover_panel, art_view_tap_cb, LV_EVENT_PRESSED, NULL);
+	lv_obj_add_event_cb(cover_panel, art_view_tap_cb, LV_EVENT_SHORT_CLICKED, NULL);
+}
+
+bool player_art_view_get(void) { return art_view_wanted; }
+
+void player_art_view_set(bool enabled) {
+	if (!bp_is_tempotec_v1() || art_view_wanted == enabled) {
+		return;
+	}
+	art_view_wanted = enabled;
+	config_set_bool("screen", "player_art_view", enabled);
+	config_save();
 }
 
 // The standard sleeve starts at the visible top of the back chevron, not
@@ -9455,9 +9632,16 @@ void player_init(gui_config_t *cfg) {
 	aam_build();
 	sticker_view_build(&sticker_view, player_screen, cover_panel, play_btn);
 
+	// Measured for the V1's panel, like Album Art Max.
+	if (compact) {
+		art_view_wanted = config_get_bool("screen", "player_art_view", true);
+		art_view_build(cfg);
+	}
+
 	// Last, so it is above the artwork: an invisible strip exactly where the
 	// status bar would be, owning the pull-down that brings the sheet in.
 	lv_obj_t *top_edge = lv_obj_create(player_screen);
+	top_edge_strip = top_edge;
 	lv_obj_remove_style_all(top_edge);
 	// With the status bar hidden, this strip is the only place to start the
 	// pull. Extend it below the glass edge area so a case lip does not make the

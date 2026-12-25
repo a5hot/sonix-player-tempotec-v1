@@ -31,6 +31,10 @@ lv_color_t theme_player_chrome_color(theme_player_chrome_t role) {
 	(void)role;
 	return palette.accent;
 }
+// The album art view is never up here: a held press is not the tap that opens it.
+bool artview_is_open(void) { return false; }
+void artview_close(bool animate) { (void)animate; }
+void back_btn_player_hidden(bool hidden) { (void)hidden; }
 // The lyrics offset menu lives in a popover; this test never opens it.
 void popover_init(void) {}
 void popover_show(lv_obj_t *anchor, const popover_item_t *items, int count) {

@@ -16,6 +16,7 @@ typedef struct {
 	int size;
 	bool image_file;
 	bool directory;
+	bool player_art;
 
 	uint32_t generation; // bumped by every request and every release
 	bool pending;		 // asked for, not started
@@ -271,6 +272,7 @@ static void *worker(void *arg) {
 		int size = slot->size;
 		bool image_file = slot->image_file;
 		bool directory = slot->directory;
+		bool player_art = slot->player_art;
 		uint32_t generation = slot->generation;
 
 		slot->pending = false;
@@ -278,8 +280,9 @@ static void *worker(void *arg) {
 		pthread_mutex_unlock(&lock);
 
 		cover_image_t image;
-		bool found = image_file ? cover_load_image_file(path, size, size, COVER_FIT_COVER, &image)
-								: cover_thumb_load(path, directory, size, &image);
+		bool found = player_art	  ? cover_load_player_images(path, size, size, &image, 0, 0, NULL)
+					 : image_file ? cover_load_image_file(path, size, size, COVER_FIT_COVER, &image)
+								  : cover_thumb_load(path, directory, size, &image);
 
 		pthread_mutex_lock(&lock);
 		slot->running = false;
@@ -356,6 +359,7 @@ void coverloader_request(int slot_index, const char *path, int size) {
 	slot->size = size;
 	slot->image_file = false;
 	slot->directory = false;
+	slot->player_art = false;
 	slot->pending = true;
 
 	pthread_cond_signal(&wakeup);
@@ -371,6 +375,25 @@ void coverloader_request_dir(int slot_index, const char *path, int size) {
 	slot->size = size;
 	slot->image_file = false;
 	slot->directory = true;
+	slot->player_art = false;
+	slot->pending = true;
+	pthread_cond_signal(&wakeup);
+	pthread_mutex_unlock(&lock);
+}
+
+void coverloader_request_player_art(int slot_index, const char *path, int size) {
+	if (slot_index < 0 || slot_index >= COVERLOADER_SLOTS || !path) {
+		return;
+	}
+
+	pthread_mutex_lock(&lock);
+	slot_t *slot = &slots[slot_index];
+	discard(slot);
+	snprintf(slot->path, sizeof(slot->path), "%s", path);
+	slot->size = size;
+	slot->image_file = false;
+	slot->directory = false;
+	slot->player_art = true;
 	slot->pending = true;
 	pthread_cond_signal(&wakeup);
 	pthread_mutex_unlock(&lock);
@@ -388,6 +411,7 @@ void coverloader_request_image(int slot_index, const char *path, int size) {
 	slot->size = size;
 	slot->image_file = true;
 	slot->directory = false;
+	slot->player_art = false;
 	slot->pending = true;
 	pthread_cond_signal(&wakeup);
 	pthread_mutex_unlock(&lock);

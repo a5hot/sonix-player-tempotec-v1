@@ -120,6 +120,10 @@ void player_status_bar_set(bool enabled);
 bool player_status_color_get(void);
 void player_status_color_set(bool enabled);
 
+// Whether a tap on the middle of the artwork opens the album art view.
+bool player_art_view_get(void);
+void player_art_view_set(bool enabled);
+
 // Whether Album Art Max shows its blurred artwork behind the uncovered bands.
 bool player_aam_blur_get(void);
 void player_aam_blur_set(bool enabled);

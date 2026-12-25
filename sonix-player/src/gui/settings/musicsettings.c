@@ -1975,6 +1975,10 @@ static void player_status_color_cb(lv_event_t *e) {
 	player_status_color_set(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
 
+static void player_art_view_cb(lv_event_t *e) {
+	player_art_view_set(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+
 static void player_status_bar_cb(lv_event_t *e) {
 	player_status_bar_set(lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
@@ -2643,6 +2647,12 @@ static void build_display_page(gui_config_t *cfg) {
 	theme_register_refresh(layout_refresh);
 
 	if (bp_is_tempotec_v1()) {
+		// A page over whichever arrangement is chosen above, not one of them.
+		lv_obj_t *art_view_switch;
+		settingsrow_toggle(container, "musicsettings_art_view", &art_view_switch, player_art_view_cb);
+		option_note(container, "musicsettings_art_view_note");
+		lv_obj_set_state(art_view_switch, LV_STATE_CHECKED, player_art_view_get());
+
 		lv_obj_t *status_switch;
 		settingsrow_toggle(container, "musicsettings_player_status_bar", &status_switch, player_status_bar_cb);
 		lv_obj_set_state(status_switch, LV_STATE_CHECKED, player_status_bar_get());

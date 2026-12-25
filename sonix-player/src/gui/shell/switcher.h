@@ -115,6 +115,10 @@ void back_btn_sync_visibility(void);
 // drawn, since the screen belongs to the emulator at that moment.
 void back_btn_force_hidden(bool hidden);
 
+// The player's album art view wants no chevron over its picture. Counts only
+// while the player is on screen, so the page under it is never left without one.
+void back_btn_player_hidden(bool hidden);
+
 // Hides the chevron while `screen` is the page on screen, for a page that puts
 // up a full-screen dialog with its own close button: two ways out drawn side by
 // side, one of them leaving the page rather than the dialog. Scoped to the

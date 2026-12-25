@@ -26,8 +26,10 @@
 // album carousel takes 84..89; Qobuz downloads take 90..99; and the Game Boy
 // art shelf takes 100..111; the browser takes 112..127 -- so the pools never
 // trample each other's requests.
-#define COVERLOADER_SLOTS 128
+#define COVERLOADER_SLOTS 129
 #define COVERLOADER_BROWSER_BASE 112
+// The album art view's one big picture (artview.c).
+#define COVERLOADER_ARTVIEW_SLOT 128
 #define COVERLOADER_GEARBOY_BASE 100
 #define COVERLOADER_GEARBOY_COUNT 12
 #define COVERLOADER_QOBUZ_DOWNLOAD_BASE 90
@@ -57,6 +59,11 @@ void coverloader_request_dir(int slot, const char *path, int size);
 // than looking for artwork embedded in or beside an audio file. Used by the
 // Game Boy shelf for optional art in Games/GB/Cover Art and Games/GBC/Cover Art.
 void coverloader_request_image(int slot, const char *path, int size);
+
+// The picture the player itself would show for `path`, square at `size`: the
+// same sources in the same order, and kept in the same cache, rather than the
+// folder-first thumbnail the lists use.
+void coverloader_request_player_art(int slot, const char *path, int size);
 
 // Forgets the slot: anything pending is abandoned and anything already decoded
 // for it is freed.
