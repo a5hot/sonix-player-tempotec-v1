@@ -81,7 +81,7 @@ class BaseBuildTest(unittest.TestCase):
                 data = json.loads(info.read_text())
                 self.assertEqual(data["base_build_version"], stamp)
                 self.assertEqual(data["build_version"], "")
-                self.assertEqual(data["OS_version"], "stable")
+                self.assertRegex(data["OS_version"], r"^\d+(\.\d+){3} Nur$")
 
 
 if __name__ == "__main__":

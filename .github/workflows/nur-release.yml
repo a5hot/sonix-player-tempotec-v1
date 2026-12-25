@@ -1,0 +1,119 @@
+# Nur: follows the upstream releases.
+#
+# Every day: is there an upstream release this branch does not hold yet? Then
+# it is merged, given a version of its own (1.9.0 becomes 1.9.0.1), released
+# and built by the ordinary firmware workflow. Whatever comes of it -- an image
+# that is ready, a merge that needs a hand, a build that failed -- is said in
+# an issue, which GitHub sends on by mail.
+name: Nur release
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Build TempoTec V1 firmware']
+    types: [completed]
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: nur-release-${{ github.event_name }}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  UPSTREAM: mr-f0xx/sonix-player-tempotec-v1
+  OWNER: ${{ github.repository_owner }}
+
+jobs:
+  follow:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: nur
+          fetch-depth: 0
+          # The built-in token may not push a merge that touches
+          # .github/workflows. A deploy key may; without one the push below
+          # fails and says so.
+          ssh-key: ${{ secrets.FORK_PUSH_KEY }}
+
+      - name: Merge a new upstream release
+        run: |
+          set -euo pipefail
+          tell() { # title, body: one open issue per title
+            if [ -z "$(gh issue list --state open --limit 100 --json title --jq '.[].title' | grep -Fx "$1")" ]; then
+              gh issue create --title "$1" --body "@$OWNER $2" --assignee "$OWNER"
+            fi
+          }
+
+          up="$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)"
+          [[ "$up" =~ ^v?[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "::error::cannot read upstream tag '$up'"; exit 1; }
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch -q upstream "refs/tags/$up:refs/upstream/$up"
+          if git merge-base --is-ancestor "refs/upstream/$up" HEAD; then
+            echo "Upstream $up is already in." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # The player compares four numbers, so ours is the fourth.
+          IFS=. read -r a b c d <<<"${up#v}"
+          if [ -n "${d:-}" ]; then ours="$a.$b.$c.$((d * 10 + 1))"; else ours="$a.$b.${c:-0}.1"; fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git merge --no-ff --no-commit "refs/upstream/$up"; then
+            files="$(git diff --name-only --diff-filter=U | sed 's/^/- /')"
+            git merge --abort
+            tell "Upstream $up needs a merge by hand" "Upstream released $up, and it changed the same lines as ours in:"$'\n\n'"$files"$'\n\n'"Nothing was built."
+            exit 0
+          fi
+          info=sonix-packer/assets/V1/usr/resource/sonix/components/system-info.json
+          sed -i -E "s/(\"OS_version\": \")[^\"]*/\1$ours Nur/" "$info"
+          grep -q "\"$ours Nur\"" "$info"
+          git add "$info"
+          git commit -q -m "Merge upstream $up as $ours"
+
+          if ! git push origin HEAD:nur; then
+            tell "Upstream $up needs a push by hand" "Upstream released $up and it merges cleanly, but GitHub refused the push, most likely because it changes the build workflow and there is no FORK_PUSH_KEY secret. Nothing was built."
+            exit 0
+          fi
+
+          gh release create "$ours" --target "$(git rev-parse HEAD)" --title "Nur $ours" \
+            --notes "Upstream $up with our additions. Merged automatically, not tried on a player yet."$'\n\n'"What changed upstream: https://github.com/$UPSTREAM/releases/tag/$up"
+          gh workflow run build-tempotec-v1.yml --ref nur \
+            -f acknowledge_community_build=true -f build_ref="$ours" -f publish_release_tag="$ours"
+          echo "Upstream $up merged as $ours, build started." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  announce:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.head_branch == 'nur'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Say how the build went
+        env:
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
+          asset="$(gh release view "$tag" --json assets --jq '.assets[] | select(.name == "v1.upt") | .url')"
+          if [ "$RESULT" = success ] && [ -n "$asset" ]; then
+            title="Nur $tag is ready to install"
+            body="On the player: Settings, System, Update firmware, over Wi-Fi. Or put [v1.upt]($asset) in the root of the card."
+          elif [ "$RESULT" = cancelled ]; then
+            exit 0
+          else
+            title="Nur $tag did not build"
+            body="The run ended with '$RESULT': $RUN_URL"
+          fi
+          if [ -z "$(gh issue list --state all --limit 100 --json title --jq '.[].title' | grep -Fx "$title")" ]; then
+            gh issue create --title "$title" --body "@$OWNER $body" --assignee "$OWNER"
+          fi
