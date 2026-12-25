@@ -19,6 +19,9 @@
 //                 matched to MiSans
 //   thai.otf      MiSans Thai
 //   arabic.otf    MiSans Arabic
+//   armenian.ttf  Armenian letters: a subset of Google Sans (SIL OFL, its
+//                 licence is in assets/fonts/armenian-OFL.txt), whose straight
+//                 letters stay clear at 14-18 px and sit well beside MiSans
 //   japanese.otf  FOT-Rodin, for kana, kanji and CJK punctuation when the
 //                 interface is in Japanese
 //
