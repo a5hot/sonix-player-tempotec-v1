@@ -615,7 +615,7 @@ int main(int argc, char **argv) {
 	// metric rows must still share their width, and the verdict must relabel.
 	const char *languages[16];
 	int count = lang_list(languages, 16);
-	assert(count == 11);
+	assert(count == 12);
 	font_ui_14 = font_ui_16 = lv_font_montserrat_20;
 	font_ui_20 = lv_font_montserrat_20;
 	lv_obj_report_style_change(NULL);

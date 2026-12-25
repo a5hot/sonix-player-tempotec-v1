@@ -24,7 +24,7 @@
 // Italiano.ini carries a few dozen extra legacy keys, and each new settings
 // page adds its own. Leave room for both: table_add() silently drops entries
 // past this limit, which would show bare tags for the last rows of a file.
-#define MAX_ENTRIES 2304
+#define MAX_ENTRIES 2560
 #define BUCKETS 1024
 
 typedef struct {
@@ -194,12 +194,15 @@ static void unescape(char *s) {
 	*w = '\0';
 }
 
-static bool load_file(table_t *t, const char *path) {
+// `missing_only` keeps what the table holds and adds just the keys it lacks.
+static bool read_file(table_t *t, const char *path, bool missing_only) {
 	FILE *f = fopen(path, "r");
 	if (!f) {
 		return false;
 	}
-	table_reset(t);
+	if (!missing_only) {
+		table_reset(t);
+	}
 
 	char line[1024]; // twice the longest sentence in the interface
 	while (fgets(line, sizeof(line), f)) {
@@ -217,6 +220,9 @@ static bool load_file(table_t *t, const char *path) {
 		char *key = trim(s);
 		char *value = trim(eq + 1);
 		unescape(key);
+		if (missing_only && table_find(t, key)) {
+			continue;
+		}
 		unescape(value);
 		table_add(t, key, value);
 	}
@@ -227,6 +233,25 @@ static bool load_file(table_t *t, const char *path) {
 
 static void path_for(char *out, size_t out_size, const char *name) {
 	snprintf(out, out_size, "%s/%s.ini", dir_path, name);
+}
+
+// A language, and then English for whatever it does not say yet. A text added
+// to the interface reaches the translations one by one, and until it does the
+// page would show its tag. The English ones go in last, so on a shared text
+// the by-value index still answers with the language's own entry.
+static bool load_file(table_t *t, const char *name, const char *path) {
+	if (!read_file(t, path, false)) {
+		return false;
+	}
+	if (strcmp(name, LANG_FIRST_BOOT) != 0) {
+		int own = t->count;
+		char english[512];
+		path_for(english, sizeof(english), LANG_FIRST_BOOT);
+		if (read_file(t, english, true) && t->count > own) {
+			printf("lang: %s lacks %d texts, shown in %s\n", name, t->count - own, LANG_FIRST_BOOT);
+		}
+	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +393,7 @@ static void relabel_everything(const table_t *from, const table_t *to) {
 static bool load_named(table_t *t, const char *name) {
 	char path[512];
 	path_for(path, sizeof(path), name);
-	if (!load_file(t, path)) {
+	if (!load_file(t, name, path)) {
 		table_reset(t);
 		return false;
 	}
@@ -623,7 +648,7 @@ bool lang_set(const char *name) {
 
 	char path[512];
 	path_for(path, sizeof(path), name);
-	if (!load_file(&next, path)) {
+	if (!load_file(&next, name, path)) {
 		// With tags in the source there is no free language: Italian is a file
 		// too, and an unreadable file is a failure for any language, since an
 		// empty table would show bare tags.

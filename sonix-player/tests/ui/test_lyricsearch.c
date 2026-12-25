@@ -326,7 +326,7 @@ static void check_all_languages_and_themes(const char *language_dir, gui_config_
 		languages++;
 	}
 	closedir(dir);
-	assert(languages == 11);
+	assert(languages == 12);
 	assert(lang_set("English"));
 	theme_set_kind(THEME_KIND_TOKYO_NIGHT);
 }

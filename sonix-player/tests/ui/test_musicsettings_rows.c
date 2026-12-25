@@ -241,7 +241,7 @@ static void check_languages(const char *dir, lv_obj_t *screen, lv_obj_t *gain_ca
 		languages++;
 	}
 	closedir(d);
-	assert(languages == 11);
+	assert(languages == 12);
 }
 
 int main(int argc, char **argv) {

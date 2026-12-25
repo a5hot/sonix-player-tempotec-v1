@@ -141,7 +141,7 @@ static void check_languages(const char *dir) {
 		languages++;
 	}
 	closedir(d);
-	assert(languages == 11);
+	assert(languages == 12);
 	assert(lang_set("English"));
 	lv_obj_send_event(peqpage_screen(), LV_EVENT_REFRESH, NULL);
 }

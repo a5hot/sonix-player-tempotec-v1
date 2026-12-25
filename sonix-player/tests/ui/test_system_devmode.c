@@ -268,7 +268,7 @@ static void check_all_languages_and_themes(const char *lang_dir, lv_obj_t *card,
 		languages++;
 	}
 	closedir(d);
-	assert(languages == 11);
+	assert(languages == 12);
 
 	// Also verify larger text size in English across all themes.
 	assert(lang_set("English"));

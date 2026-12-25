@@ -320,7 +320,7 @@ int main(int argc, char **argv) {
 		lang_count++;
 	}
 	closedir(dir);
-	assert(lang_count == 11);
+	assert(lang_count == 12);
 	assert(lang_set("English"));
 	theme_set_kind(THEME_KIND_TOKYO_NIGHT);
 

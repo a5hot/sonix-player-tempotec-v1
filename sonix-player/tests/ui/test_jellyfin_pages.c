@@ -806,7 +806,7 @@ int main(int argc, char **argv) {
 	/* 6. Sweep all 11 languages x 5 themes across Home, Settings, List */
 	static const char *const LANGS[] = {
 		"Deutsch", "English", "Español", "Français", "Italiano", "Japanese",
-		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian",
+		"Nederlands", "Polski", "Português BR", "Russian", "Ukrainian", "Armenian",
 	};
 	// A Streaming-style grid carrying the "jellyfin" tile, so the theme's icon
 	// choice is checked for the section grid as well as the home grid.
