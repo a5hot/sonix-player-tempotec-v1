@@ -1,4 +1,4 @@
-> **This is Nur**, an unofficial build of Sonix for the TempoTec V1. It adds a lock for only previous/next while the screen is off, a full-width album art view, and an Armenian interface. Each has a setting, so the usual Sonix experience stays available. Get it from [Nur's releases](https://github.com/a5hot/sonix-player-tempotec-v1/releases); everything below is the original project's README, and its download links lead to plain Sonix.
+> **This is Nur**, an unofficial build of Sonix for the TempoTec V1. It adds a lock for only previous/next while the screen is off, a full-width album art view, an Armenian interface, a line-out mode for a USB DAC, whole albums over DLNA, and Jellyfin playlists kept on the card. Each has a setting, so the usual Sonix experience stays available. Get it from [Nur's releases](https://github.com/a5hot/sonix-player-tempotec-v1/releases); everything below is the original project's README, and its download links lead to plain Sonix.
 
 ![Sonix Player for TempoTec Variations V1 cycling through the Tokyo Night, Amber on Black and OLED main menus](screenshots/readme-banner.gif)
 

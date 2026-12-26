@@ -1,5 +1,6 @@
 // Drive the lyrics appearance and timing menus on a 240x320 LVGL display. Only
 // the playback shell and FreeType faces are replaced by test fixtures.
+#include "src/system/remote/castplay.h"
 #include <assert.h>
 #include <unistd.h>
 
@@ -10,6 +11,13 @@ lv_style_t theme_style_icon, theme_style_card, theme_style_card_pressed, theme_s
 static const theme_palette_t palette;
 
 const theme_palette_t *theme(void) { return &palette; }
+/* Nothing is being cast to a renderer here (test_castplay.c covers that). */
+bool castplay_active(void) { return false; }
+castplay_status_t castplay_state(double *position, double *duration) {
+	(void)position;
+	(void)duration;
+	return CASTPLAY_STOPPED;
+}
 bool theme_is_monochrome(void) { return false; }
 bool theme_is_tokyo_night(void) { return false; }
 lv_color_t theme_player_chrome_color(theme_player_chrome_t role) {

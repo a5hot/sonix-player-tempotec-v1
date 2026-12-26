@@ -107,6 +107,12 @@
   the dongle's output stops following. The older twenty-second **Try external
   USB DAC** trial is still there, underneath it, for a one-off test that leaves
   no setting behind.
+- **USB DAC line out** - a switch under Developer options, off by default, set
+  with the DAC connected. While that one DAC is the output, the volume stays at
+  100 and EQ, MSEB, balance, mono, ReplayGain and crossfade are left out, so
+  the DAC gets the track as it is and sets the level itself. Unplugging brings
+  the volume and the effects back. A short message replaces the 48 kHz hint for
+  that DAC, and every other USB device behaves as before.
 - **In-line remote** - the three-button cable remote: one click play/pause, two
   next, three previous.
 
@@ -171,7 +177,7 @@
 
 ## Streaming
 
-- **Jellyfin** - native Jellyfin music streaming destination with **Quick Connect** (6-digit code + QR) and username/password sign-in (token-only `0600` persistence, passwords never written to disk, optional self-signed TLS, strict origin-isolated `MediaBrowser` auth headers). Browse Folders, Playlists, Artists, Albums (with A–Z / Recently added toggle), Genres, Favourites, Search, and offline Saved tracks (`Music/Jellyfin`). Streams **Original (Direct Play)** or server-transcoded **MP3 320**, **MP3 192**, and **Opus 128** through a bounded microSD cache (`.local/jellyfin-cache/`, **512 MB** default up to **Unlimited**, 256 MB free-space floor) with `growfile` progressive start, 80% lookahead prefetch, single and bulk offline **Keep on card**, Now Playing / Quick Panel favourite sync, and asynchronous Jellyfin playback reporting (`/Sessions/Playing`, `/Progress`, `/Stopped`). See [setup and design notes](docs/jellyfin.md).
+- **Jellyfin** - native Jellyfin music streaming destination with **Quick Connect** (6-digit code + QR) and username/password sign-in (token-only `0600` persistence, passwords never written to disk, optional self-signed TLS, strict origin-isolated `MediaBrowser` auth headers). Browse Folders, Playlists, Artists, Albums (with A–Z / Recently added toggle), Genres, Favourites, Search, and offline Saved tracks (`Music/Jellyfin`). Streams **Original (Direct Play)** or server-transcoded **MP3 320**, **MP3 192**, and **Opus 128** through a bounded microSD cache (`.local/jellyfin-cache/`, **512 MB** default up to **Unlimited**, 256 MB free-space floor) with `growfile` progressive start, 80% lookahead prefetch, single and bulk offline **Keep on card**, chosen playlists and favourites kept up to date on the card (**Lists for the road**, off by default), Now Playing / Quick Panel favourite sync, and asynchronous Jellyfin playback reporting (`/Sessions/Playing`, `/Progress`, `/Stopped`). See [setup and design notes](docs/jellyfin.md).
 - **Subsonic / Gonic** - a new Streaming destination for your own server. Test the connection, browse music folders or artists/albums in pages of 200, and play the page as a queue. MP3 256/320, Opus, or original FLAC/MP3/Opus; transcoding runs on the server. Two fixed 1 MiB RAM rings isolate HTTP/TLS from decoding, refill near 50%, and pre-cache 512 KiB of the upcoming track near 90%. No growing disk cache or playback seeking; compatible-format gapless uses the existing ALSA handoff. Remembering credentials is optional and stores an unencrypted private file. Long-press a track, or the first track of an album, to **save it to the SD card** as ordinary files under `Music/Subsonic Downloads` in the current Quality's format, one background download at a time, with a progress card, an on-card list that plays and deletes, and artwork saved per album. See [setup and limitations](docs/subsonic.md).
 - **Tidal** - sign in with the code on screen or with the QR-Code; Low, High, CD and Hi-res quality. Search, albums, artists, playlists, favourites, favourite artists, favourite playlists (the ones somebody else made that the account keeps) and the featured lists. Favourites and playlists can be managed from the player; the V1-sized page keeps the last eight searches, lets home rows be hidden and reordered, removes playlist tracks by position, and selects several rows for one action. First pages of lists are cached on the card for half a day, API and sync requests are serialized, and playback downloads can be queued, cancelled or saved permanently under `Music/Tidal/<artist>/<album>`. The playback cache lives on the card with free-space checks and a configurable SD ceiling (512 MB, 1/2/4/8 GB, or unlimited, set from the Tidal settings page).
 - **Qobuz** - sign in with the account; MP3 320, FLAC 16/44.1, 24/96 and 24/192. Search, albums, artists, playlists, favourites and new releases by genre. Favourites and playlists can be managed from the player. Track and album row menus can download MP3 320, FLAC 16/44.1 or hi-res FLAC (up to 24/192) for offline listening; Qobuz may supply a lower quality depending on the release and subscription. The download arrow opens live progress and groups the latest 100 saved tracks by album for offline browsing. New downloads are stored under `Music/Qobuz Downloads` in album folders named for the artist, album and year; metadata is stored in Sonix `.tags` sidecars and artwork as `cover.jpg` or `cover.png` when available. Album progress is estimated by track count. Downloads require a writable card and an eligible Qobuz subscription; unavailable tracks are skipped and reported.
@@ -262,7 +268,11 @@ a self-signed certificate), and HLS.
   other way: **Wireless → DLNA → Cast to a DLNA renderer** finds the televisions
   and speakers on the same Wi-Fi and plays the track on the one picked. The
   file itself is served from the card, so the renderer seeks within it rather
-  than the phone or the player re-sending it.
+  than the phone or the player re-sending it. With **Whole albums** on (off by
+  default) the queue goes on by itself, with tags and artwork; the playback
+  screen shows the renderer's own position; play, pause, seek and skip act on
+  it, and the volume keys move its volume one step per press. The renderer is
+  remembered, and **Stop casting** in the track menu ends it.
 - **Wi-Fi** - scan and join the networks in the air, and hidden ones too:
   "Add hidden network" at the foot of the Wi-Fi page takes a name and
   passphrase typed by hand (blank for an open network) and probes for the

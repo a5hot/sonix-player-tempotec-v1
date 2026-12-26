@@ -55,6 +55,7 @@ Transient playback cache files (audio, `.tags` metadata sidecars, and `.jpg` art
 - **Progressive playback & prefetch**: MP3, FLAC, and Opus streams start playback as soon as prebuffer arrives via `growfile` while a background thread completes the file; other Direct Play formats complete on the card before starting so seeking works reliably across all codecs. At 80% of the current track, the next queued Jellyfin track prefetches quietly via `streamturn`.
 - **Configurable LRU ceiling**: defaults to **512 MB**, adjustable under **Server settings → SD cache limit** (**512 MB**, **1 GB**, **2 GB**, **4 GB**, **8 GB**, or **Unlimited**; persisted as `[jellyfin] cache_max_mb`), always keeping at least **256 MB** free on the card. The transient cache is excluded from local library indexing and wiped cleanly on exit, reboot, or factory reset.
 - **Offline saves (`Keep on card`)**: long-press any track to save it, or tap the download corner button inside an album, playlist, or folder to save the whole page offline. Saved tracks copy permanently into `<sd_root>/Music/Jellyfin/<artist>/<album>/` alongside `.tags` and cover artwork via `streamkeep`, surviving cache clears and working offline from both **Jellyfin → Saved** and the local Music library.
+- **Lists for the road** (off by default, under **Server settings**): hold a playlist, or tap the corner button inside a playlist or Favourites, to keep that whole list on the card. It is saved as above, soon after it is chosen, about 15 seconds after Wi-Fi connects and every six hours while connected. Up to 20 lists of up to 2,000 tracks. Each also becomes a playlist of the player, named `<list> (Jellyfin)`, in the server's order; it is rewritten when the list changes. Nothing is deleted from the card: a track taken off a list only leaves the playlist, and a file deleted by hand is not fetched again until the list is chosen anew. Saving stops with 1 GB left on the card. What was saved is recorded in `.local/jellyfin-kept.txt`.
 
 ## Validation
 
@@ -63,5 +64,6 @@ Run the automated Jellyfin unit, sanitizer, and headless LVGL UI test suites fro
 ```sh
 make -C sonix-player/tests jellyfin
 make -C sonix-player/tests jellyfin-ui
+make -C sonix-player/tests jellyfinkeep
 make -C sonix-player/tests sanitize
 ```
