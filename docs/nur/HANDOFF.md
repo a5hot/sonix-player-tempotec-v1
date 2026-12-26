@@ -25,11 +25,12 @@ and these work: the previous/next lock, the album art view, the Armenian
 interface.
 
 1.8.0.2 was released on 2026-12-26. The published image was taken apart and
-checked (checksums, version, new texts and code), but it has not been
-installed on a player yet.
+checked (checksums, version, new texts and code). The same day the player
+updated itself from 1.8.0.1 over Wi-Fi; it starts, and the playback screen
+came back with the last song.
 
-Not tried on a player yet: DLNA, Jellyfin Quick Connect, an update over Wi-Fi,
-and the three features for 1.8.0.2. Those were checked in the emulator against
+Not tried on a player yet: DLNA, Jellyfin Quick Connect, and the three new
+features of 1.8.0.2. Those were checked in the emulator against
 a pretend USB card, a stand-in renderer that answers like a Denon AVR-X2800H,
 and a stand-in Jellyfin server. Open questions for the real gear: whether the
 player's volume also moves the DAC's own control, and whether the receiver
