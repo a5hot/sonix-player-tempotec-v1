@@ -59,6 +59,11 @@ DEVICE_XML = f"""<?xml version="1.0"?>
         <eventSubURL>/cm/event</eventSubURL>
         <SCPDURL>/cm/scpd.xml</SCPDURL>
       </service>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
+        <serviceId>urn:upnp-org:serviceId:RenderingControl</serviceId>
+        <controlURL>/rc/control</controlURL>
+      </service>
     </serviceList>
   </device>
 </root>
@@ -136,6 +141,22 @@ class FakeRenderer:
                         renderer.metadata = meta.text if meta is not None else None
                     self.reply(envelope(
                         f'<u:SetAVTransportURIResponse xmlns:u="{AVT}"/>'))
+                elif self.path == "/avt/control" and action == "SetNextAVTransportURI":
+                    root = ET.fromstring(payload)
+                    with renderer.lock:
+                        renderer.next_uri = root.find(".//NextURI").text
+                        renderer.metadata = root.find(".//NextURIMetaData").text
+                    self.reply(envelope(f'<u:{action}Response xmlns:u="{AVT}"/>'))
+                elif action == "GetTransportInfo":
+                    self.reply(envelope("<CurrentTransportState>PLAYING</CurrentTransportState>"))
+                elif action == "GetPositionInfo":
+                    self.reply(envelope("<TrackDuration>1:02:03.5</TrackDuration><RelTime>00:00:42</RelTime>"
+                                        "<TrackURI>http://x/?a=1&amp;b=2</TrackURI>"))
+                elif self.path == "/rc/control" and action == "SetVolume":
+                    renderer.volume = ET.fromstring(payload).find(".//DesiredVolume").text
+                    self.reply(envelope(""))
+                elif self.path == "/rc/control" and action == "GetVolume":
+                    self.reply(envelope(f"<CurrentVolume>{renderer.volume}</CurrentVolume>"))
                 elif self.path == "/avt/control":
                     self.reply(envelope(f'<u:{action}Response xmlns:u="{AVT}"/>'))
                 else:
@@ -476,6 +497,36 @@ class CastTests(unittest.TestCase):
         self.assertEqual(len(body), self.slow.stat().st_size)
         self.assertLess(time.time() - started, 5,
                         "the second request waited for the first to finish")
+
+    def test_an_album_cast_names_the_track_and_hands_over_the_next(self):
+        self.driver.send(f"select {self.index}")
+        self.driver.expect("SELECT")
+        self.driver.send(f"load {self.path('.mp3')}")
+        ok, playing = self.driver.expect("SENT").split()
+        self.assertEqual(ok, "1")
+        ns = {"d": "urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/",
+              "upnp": "urn:schemas-upnp-org:metadata-1-0/upnp/",
+              "dc": "http://purl.org/dc/elements/1.1/"}
+        item = ET.fromstring(self.renderer.metadata).find("d:item", ns)
+        self.assertEqual(item.find("dc:title", ns).text, "Rock & <Roll>")
+        self.assertEqual(item.find("upnp:artist", ns).text, "Կոմիտաս")
+        self.assertTrue(item.find("upnp:album", ns).text.startswith('"Live"xxx'))
+        response, body = self.fetch(item.find("upnp:albumArtURI", ns).text)
+        self.assertEqual(response.getheader("Content-Type"), "image/png")
+        self.assertEqual(body, b"\x89PNG-data")
+        # However often the queue changes its mind, the track being played stays.
+        for _ in range(5):
+            self.driver.send(f"next {self.path('.flac')}")
+            ok, following = self.driver.expect("SENT").split()
+            self.assertEqual((ok, following), ("1", self.renderer.next_uri))
+        self.assertEqual(self.fetch(playing)[1], self.path(".mp3").read_bytes())
+        self.assertEqual(self.fetch(following)[1], self.path(".flac").read_bytes())
+
+    def test_place_and_volume(self):
+        self.driver.send(f"select {self.index}")
+        self.driver.expect("SELECT")
+        self.driver.send("volume")
+        self.assertEqual(self.driver.expect("VOLUME"), "1 21 1 1 42 3723 http://x/?a=1&b=2")
 
     def test_stop_withdraws_the_url(self):
         self.cast(self.path(".mp3"))

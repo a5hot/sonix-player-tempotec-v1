@@ -21,6 +21,7 @@
 #include "src/system/addons/addons.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
+#include "src/system/audio/dacmode.h"
 #include "src/system/bluetooth/bluetooth.h"
 #include "src/system/core/config.h"
 #include "src/system/core/lang.h"
@@ -378,6 +379,7 @@ static void routing_watch_cb(lv_timer_t *timer) {
 		out = headphone_jack_state() == JACK_BALANCED ? VOLUME_OUTPUT_BALANCED : VOLUME_OUTPUT_PHONES;
 	}
 	volume_profile_set_output(out);
+	dacmode_sync(out == VOLUME_OUTPUT_USB);
 
 	static char known[160];
 	static unsigned known_generation;

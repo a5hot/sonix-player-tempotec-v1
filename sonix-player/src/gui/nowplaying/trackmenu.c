@@ -33,6 +33,7 @@
 #include "src/system/core/lang.h"
 #include "src/gui/streaming/podcastpage.h"
 #include "src/system/remote/airplay.h"
+#include "src/system/remote/castplay.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/remote/dlna_cast.h"
 #include "src/system/net/wifi.h"
@@ -1320,6 +1321,10 @@ static void start_genius_cb(void *user) {
 // track" row does exactly the same thing from there.
 static void cast_current_cb(void *user) {
 	(void)user;
+	if (castplay_active()) { // the row says "Stop casting"
+		castplay_stop();
+		return;
+	}
 	device_state_t state;
 	device_state_get(&state);
 	if (!state.current_file[0]) {
@@ -1332,12 +1337,16 @@ static void cast_current_cb(void *user) {
 		gui_notify_popup("enable_wi_fi_first");
 		return;
 	}
-	if (dlna_cast_selected() < 0) {
+	if (castplay_get_enabled() ? !castplay_can_start() : dlna_cast_selected() < 0) {
 		// Picking a renderer needs the DLNA page, so this one case leaves the
 		// playback view; with a renderer chosen the track is sent from here.
 		player_sheet_close(false);
 		gui_notify_popup("trackmenu_cast_no_renderer");
 		switch_screen(dlna_screen);
+		return;
+	}
+	if (castplay_get_enabled()) {
+		if (!device_state_cast_start()) gui_notify_popup("trackmenu_nothing_is_playing");
 		return;
 	}
 	if (!dlna_cast_play(state.current_file)) {
@@ -1605,7 +1614,9 @@ void trackmenu_ab_loop_open(void *user) {
 // initialisers; what is filtered is the copy shown. The row is found by its
 // label, the one thing every entry of a table is guaranteed to have.
 void trackmenu_show_items(lv_obj_t *anchor, const popover_item_t *items, int count) {
-	if (musicsettings_ab_loop_enabled()) {
+	bool ab_loop = musicsettings_ab_loop_enabled();
+	bool casting = castplay_active();
+	if (ab_loop && !casting) {
 		popover_show(anchor, items, count);
 		return;
 	}
@@ -1615,10 +1626,13 @@ void trackmenu_show_items(lv_obj_t *anchor, const popover_item_t *items, int cou
 		if (n >= (int)(sizeof(without) / sizeof(without[0]))) {
 			break;
 		}
-		if (items[i].label && strcmp(items[i].label, "ab_loop") == 0) {
+		if (!ab_loop && items[i].label && strcmp(items[i].label, "ab_loop") == 0) {
 			continue;
 		}
-		without[n++] = items[i];
+		without[n] = items[i];
+		// During an album cast the same row ends it.
+		if (casting && items[i].label && strcmp(items[i].label, "trackmenu_cast") == 0) without[n].label = "cast_stop";
+		n++;
 	}
 	popover_show(anchor, without, n);
 }

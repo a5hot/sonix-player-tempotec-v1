@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lvgl/lvgl.h"
@@ -17,7 +18,9 @@
 #include "src/gui/wireless/wifisettings.h"
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/audio/audio.h"
+#include "src/system/library/albumart.h"
 #include "src/system/playback/device_state.h"
+#include "src/system/remote/castplay.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/remote/dlna_cast.h"
 #include "src/system/core/lang.h"
@@ -53,6 +56,7 @@ static lv_obj_t *cast_rows[DLNA_CAST_MAX_TARGETS];
 static lv_obj_t *cast_row_labels[DLNA_CAST_MAX_TARGETS];
 static lv_obj_t *cast_play_row;
 static lv_obj_t *cast_stop_row;
+static lv_obj_t *cast_albums_switch;
 static lv_timer_t *page_timer;
 
 static void refresh_cast_controls(void);
@@ -434,14 +438,39 @@ static void cast_play_cb(lv_event_t *e) {
 		gui_notify_popup("Nothing is playing");
 		return;
 	}
-	dlna_cast_play(path);
+	if (castplay_get_enabled()) {
+		if (!device_state_cast_start()) gui_notify_popup("Nothing is playing");
+	} else {
+		dlna_cast_play(path);
+	}
 	refresh_cast_controls();
 }
 
 static void cast_stop_cb(lv_event_t *e) {
 	(void)e;
-	dlna_cast_stop();
+	if (castplay_active()) castplay_stop();
+	else dlna_cast_stop();
 	refresh_cast_controls();
+}
+
+static void cast_albums_cb(lv_event_t *e) {
+	(void)e;
+	castplay_set_enabled(lv_obj_has_state(cast_albums_switch, LV_STATE_CHECKED));
+	refresh_cast_controls();
+}
+
+// The picture a renderer shows beside the title. On the media server's thread.
+static bool load_cover(const char *path, unsigned char **data, size_t *size) {
+	albumart_t art;
+	if (!albumart_load_for_file(path, &art)) return false;
+	unsigned char *copy = malloc(art.size);
+	if (copy) {
+		memcpy(copy, art.data, art.size);
+		*data = copy;
+		*size = art.size;
+	}
+	albumart_free(&art);
+	return copy != NULL;
 }
 
 static void refresh_cast_controls(void) {
@@ -449,7 +478,13 @@ static void refresh_cast_controls(void) {
 	char status[160] = "";
 	dlna_cast_status(status, sizeof(status));
 	if (!wifi_is_connected()) snprintf(status, sizeof(status), "%s", tr("Enable Wi-Fi to cast to a DLNA renderer"));
+	bool albums = castplay_get_enabled(), casting = castplay_active();
+	if (casting) snprintf(status, sizeof(status), tr("cast_playing_on"), castplay_name());
 	lv_label_set_text(cast_status_label, status);
+	if (status[0]) show(cast_status_label);
+	else hide(cast_status_label);
+	if (albums) lv_obj_add_state(cast_albums_switch, LV_STATE_CHECKED);
+	else lv_obj_remove_state(cast_albums_switch, LV_STATE_CHECKED);
 
 	dlna_cast_target_t targets[DLNA_CAST_MAX_TARGETS];
 	int count = dlna_cast_targets(targets, DLNA_CAST_MAX_TARGETS);
@@ -464,9 +499,11 @@ static void refresh_cast_controls(void) {
 			hide(cast_rows[i]);
 		}
 	}
-	if (selected >= 0 && selected < count && wifi_is_connected()) show(cast_play_row);
+	bool ready = (selected >= 0 && selected < count) || (albums && castplay_can_start());
+	if (ready && !casting && wifi_is_connected()) show(cast_play_row);
 	else hide(cast_play_row);
-	if (selected >= 0 && selected < count && status[0] && strncmp(status, "Playing on ", 11) == 0) show(cast_stop_row);
+	if (casting) show(cast_stop_row);
+	else if (selected >= 0 && selected < count && status[0] && strncmp(status, "Playing on ", 11) == 0) show(cast_stop_row);
 	else hide(cast_stop_row);
 }
 
@@ -483,7 +520,7 @@ static void build_cast_layer(gui_config_t *cfg) {
 	lv_obj_set_hidden(cast_layer, true);
 
 	lv_obj_t *heading = lv_label_create(cast_layer);
-	lv_label_set_text(heading, tr("Cast to a DLNA renderer"));
+	lv_label_set_text(heading, tr("trackmenu_cast"));
 	lv_obj_add_style(heading, &theme_style_text, 0);
 	lv_obj_set_style_text_font(heading, &font_ui_24, 0);
 	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 10);
@@ -515,16 +552,18 @@ static void build_cast_layer(gui_config_t *cfg) {
 	lv_obj_set_scroll_dir(box, LV_DIR_VER);
 	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
 
-	settingsrow_action(box, "Search for DLNA renderers", cast_find_cb, NULL);
+	settingsrow_action(box, "cast_search", cast_find_cb, NULL);
 	for (int i = 0; i < DLNA_CAST_MAX_TARGETS; i++) {
 		cast_rows[i] = settingsrow_action(box, "DLNA renderer", cast_renderer_cb, (void *)(intptr_t)i);
 		cast_row_labels[i] = settingsrow_name_label(cast_rows[i]);
 		hide(cast_rows[i]);
 	}
-	cast_play_row = settingsrow_action(box, "Cast current track", cast_play_cb, NULL);
-	cast_stop_row = settingsrow_action(box, "Stop casting", cast_stop_cb, NULL);
+	cast_play_row = settingsrow_action(box, "cast_current", cast_play_cb, NULL);
+	cast_stop_row = settingsrow_action(box, "cast_stop", cast_stop_cb, NULL);
 	hide(cast_play_row);
 	hide(cast_stop_row);
+	settingsrow_toggle(box, "cast_albums", &cast_albums_switch, cast_albums_cb);
+	dlna_cast_set_cover_loader(load_cover);
 
 	cast_status_label = lv_label_create(box);
 	lv_obj_set_width(cast_status_label, lv_pct(100));
@@ -533,6 +572,15 @@ static void build_cast_layer(gui_config_t *cfg) {
 	lv_obj_set_style_text_font(cast_status_label, &font_ui_18, 0);
 	lv_obj_set_style_pad_hor(cast_status_label, 8, 0);
 	lv_obj_set_style_pad_ver(cast_status_label, 8, 0);
+	lv_obj_move_to_index(cast_status_label, 1); // under the search it reports on
+
+	lv_obj_t *note = lv_label_create(box);
+	lv_obj_set_width(note, lv_pct(100));
+	lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+	lv_label_set_text(note, tr("cast_albums_note"));
+	lv_obj_add_style(note, &theme_style_text_dim, 0);
+	lv_obj_set_style_text_font(note, &font_ui_18, 0);
+	lv_obj_set_style_pad_hor(note, 8, 0);
 }
 
 // ---------------------------------------------------------------------------

@@ -264,8 +264,12 @@ void replaygain_load(const song_metadata_t *meta) {
 bool replaygain_active(void) { return active != 0; }
 double replaygain_current_db(void) { return current_db; }
 
+static volatile int bypass;
+
+void replaygain_set_bypass(bool on) { bypass = on ? 1 : 0; }
+
 void replaygain_apply_q15_s16(short *frames, int frame_count, int channels, int g) {
-	if (g == 32768 || frame_count <= 0 || channels <= 0 || !frames) {
+	if (bypass || g == 32768 || frame_count <= 0 || channels <= 0 || !frames) {
 		return;
 	}
 
@@ -286,7 +290,7 @@ void replaygain_apply_q15_s16(short *frames, int frame_count, int channels, int 
 
 void replaygain_apply_q15_s32(int32_t *frames, int frame_count, int channels, int gain) {
 	int64_t g = gain;
-	if (g == 32768 || frame_count <= 0 || channels <= 0 || !frames) {
+	if (bypass || g == 32768 || frame_count <= 0 || channels <= 0 || !frames) {
 		return;
 	}
 

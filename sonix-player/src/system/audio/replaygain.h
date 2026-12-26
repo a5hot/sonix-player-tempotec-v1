@@ -63,6 +63,10 @@ bool soundcheck_enabled(void);
 // What is being applied right now, in dB, and whether anything is. For the
 // interface to be able to say so.
 bool replaygain_active(void);
+
+// Plays every track at its own level, whatever the mode and the tags say, until
+// lifted. The settings and the worked-out gain stay as they are.
+void replaygain_set_bypass(bool on);
 double replaygain_current_db(void);
 
 // Works out the Q15 ReplayGain / Sound Check multiplier (32768 = unity) for

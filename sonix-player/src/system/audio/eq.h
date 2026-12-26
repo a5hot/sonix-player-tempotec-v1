@@ -391,6 +391,11 @@ void crossfeed_process_s32(int32_t *frames, int frame_count, int channels, int s
 // Applies MSEB + the graphic EQ in place to interleaved signed 16-bit PCM,
 // with automatic pre-gain so boosted bands cannot clip. A no-op when both are
 // disabled/flat. Audio thread only.
+// Passes over everything in this module -- equalisers, soundfield, crossfeed,
+// mono, balance -- without touching what is switched on. For a DAC that is to
+// have the track as it is.
+void eq_set_bypass(bool on);
+
 void eq_process(short *frames, int frame_count, int channels, int sample_rate);
 
 // The same chain for the hi-res path: interleaved signed 32-bit samples

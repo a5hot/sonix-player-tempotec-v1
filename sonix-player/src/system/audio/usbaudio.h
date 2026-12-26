@@ -39,6 +39,17 @@ bool usbaudio_handover_pending(void);
 // Whether the sound is going out over the port right now.
 bool usbaudio_active(void);
 
+// Called on the GUI thread as a DAC takes over the output (true) or leaves it
+// (false), after its first level and before the route moves. Returning true
+// says the change has been dealt with, and the usual notice is not shown. A DAC
+// swapped for another inside one poll is a false followed by a true.
+void usbaudio_set_port_hook(bool (*hook)(bool attached));
+
+// Which DAC is on the port: "vvvv:pppp" from its USB descriptor (its sound
+// card's id when that cannot be read), and the name it goes by. False when
+// there is none.
+bool usbaudio_card_identity(char *id, size_t id_size, char *name, size_t name_size);
+
 // The card's name ("Headset", "USB Audio DAC"...), empty when there is none.
 void usbaudio_card_name(char *out, size_t out_size);
 

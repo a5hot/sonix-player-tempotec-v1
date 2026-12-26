@@ -24,6 +24,9 @@ typedef struct {
 	// which mime types it accepts -- see choose_mime().
 	char manager_url[DLNA_CAST_CONTROL_MAX];
 	char manager_type[160];
+	// RenderingControl, optional as well: the renderer's volume.
+	char rendering_url[DLNA_CAST_CONTROL_MAX];
+	char rendering_type[160];
 } dlna_cast_renderer_t;
 
 // Parses a device description -- the body fetched from a LOCATION -- into a
@@ -48,5 +51,57 @@ void dlna_cast_select(int index);
 bool dlna_cast_play(const char *path);
 void dlna_cast_stop(void);
 void dlna_cast_status(char *out, size_t size);
+
+// ---------------------------------------------------------------------------
+// The pieces an album cast (castplay.c) is made of. Every call below talks to
+// the renderer and waits for its answer: never from the UI thread.
+
+typedef struct {
+	char title[256];
+	char artist[256];
+	char album[256];
+} dlna_cast_tags_t;
+
+typedef enum {
+	DLNA_CAST_STOPPED,
+	DLNA_CAST_PLAYING,
+	DLNA_CAST_PAUSED,
+	DLNA_CAST_BUSY, // between states, or one this player has no name for
+} dlna_cast_state_t;
+
+typedef struct {
+	dlna_cast_state_t state;
+	int position; // seconds, -1 when the renderer does not say
+	int duration; // likewise, 0 when unknown
+	char uri[256]; // what it says it is playing, "" when it does not
+} dlna_cast_transport_t;
+
+// The renderer chosen on the page. False when there is none.
+bool dlna_cast_selected_renderer(dlna_cast_renderer_t *out);
+// Reads the description at `location` again and makes that renderer the chosen
+// one: how the last one used is found without a search.
+bool dlna_cast_open(const char *location, dlna_cast_renderer_t *out);
+
+// Hands the renderer a track and starts it. `uri_out` gets the address it was
+// given, which is how it is recognised in dlna_cast_transport(). On failure
+// the reason is in *error, a text for tr().
+bool dlna_cast_load(const dlna_cast_renderer_t *renderer, const char *path, const dlna_cast_tags_t *tags,
+					char *uri_out, size_t uri_size, const char **error);
+// The track to go on with by itself when the current one ends. Optional for a
+// renderer, so false is an ordinary answer. `playing_uri` is the address of the
+// track it is on now, which has to stay available.
+bool dlna_cast_load_next(const dlna_cast_renderer_t *renderer, const char *path, const dlna_cast_tags_t *tags,
+						 const char *playing_uri, char *uri_out, size_t uri_size);
+bool dlna_cast_command(const dlna_cast_renderer_t *renderer, const char *action); // "Play", "Pause", "Stop"
+bool dlna_cast_seek(const dlna_cast_renderer_t *renderer, int seconds);
+bool dlna_cast_transport(const dlna_cast_renderer_t *renderer, dlna_cast_transport_t *out);
+int dlna_cast_get_volume(const dlna_cast_renderer_t *renderer); // -1 when it does not say
+bool dlna_cast_set_volume(const dlna_cast_renderer_t *renderer, int percent);
+// Stops serving every track.
+void dlna_cast_withdraw(void);
+
+// Where the picture of a track comes from: a malloc'd JPEG or PNG. Set once at
+// startup; without it a track is announced with no picture.
+void dlna_cast_set_cover_loader(bool (*loader)(const char *path, unsigned char **data, size_t *size));
 
 #endif

@@ -474,6 +474,7 @@ static void refresh_headphone_icon(bool force) {
 		last_jack_state = state;
 		last_usb_audio_state = usb;
 		last_usb_compat_state = compat;
+		topbar_refresh_volume(device_state_get_volume_percent()); // a line-out DAC moves it
 	}
 
 	// A normal poll can return when the hardware answer is unchanged. The forced
@@ -838,7 +839,7 @@ static void refresh_volume_reading(void) {
 		return;
 	}
 
-	int percent = get_volume_percent();
+	int percent = device_state_get_volume_percent();
 	char text[VOLUMEREADOUT_TEXT_MAX];
 	volumereadout_text(percent, text, sizeof(text));
 	if (strcmp(text, lv_label_get_text(vol_label)) != 0) {

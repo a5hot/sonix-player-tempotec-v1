@@ -136,6 +136,10 @@ void audio_set_fade(bool enabled, int seconds);
 void audio_set_fade_mode(audio_fade_mode_t mode);
 audio_fade_mode_t audio_get_fade_mode(void);
 bool audio_crossfade_active(void);
+
+// Tracks meet as recorded, neither faded nor crossed, while this is set. The
+// fade setting itself is left alone.
+void audio_set_fade_bypass(bool on);
 int audio_fade_seconds(void);
 
 // Staging & handoff for overlapping automatic crossfade transitions.

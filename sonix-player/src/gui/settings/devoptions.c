@@ -14,6 +14,9 @@
 #include "src/system/bluetooth/btlog.h"
 #include "src/system/device/adb.h"
 #include "src/system/audio/usbaudio.h"
+#include "src/gui/shell/topbar.h"
+#include "src/system/audio/alsa-controls.h"
+#include "src/system/audio/dacmode.h"
 #include "src/system/audio/usbhostmode.h"
 #include "src/system/audio/usbhostprobe.h"
 #include "src/system/core/lang.h"
@@ -30,6 +33,9 @@ static lv_obj_t *usbhost_switch;
 static lv_obj_t *usbhost_note;
 static lv_obj_t *usbhost_status; // what the setting is doing, under the switch
 static lv_obj_t *usbhost_trial_row; // the timed trial, for a one-off test
+static lv_obj_t *usb_line_switch; // line out for the DAC that was on the port
+static lv_obj_t *usb_line_note;
+static bool usb_line_confirming;
 static lv_obj_t *usb_compat_switch; // 48 kHz/16 bit to the port, for picky DACs
 // Whether the confirmation is on screen, so the row does not show as on while
 // nothing has been agreed to yet.
@@ -204,6 +210,60 @@ static void update_usbhost_row(void) {
 	}
 }
 
+static void update_usb_line_row(void) {
+	if (!usb_line_switch || usb_line_confirming) return;
+	bool on = dacmode_get_enabled();
+	if (on) lv_obj_add_state(usb_line_switch, LV_STATE_CHECKED);
+	else lv_obj_remove_state(usb_line_switch, LV_STATE_CHECKED);
+
+	// Which DAC it is on for, because plugging in another one does nothing.
+	char text[512];
+	if (on) {
+		char name[64];
+		dacmode_name(name, sizeof(name));
+		snprintf(text, sizeof(text), "%s %s", tr("usb_line_note_on"), name);
+	} else {
+		snprintf(text, sizeof(text), "%s", tr("usb_line_note"));
+	}
+	if (strcmp(lv_label_get_text(usb_line_note), text) != 0) lv_label_set_text(usb_line_note, text);
+}
+
+static void usb_line_confirmed(void *user) {
+	(void)user;
+	usb_line_confirming = false;
+	if (!dacmode_set_enabled(true)) gui_notify_popup("usb_line_connect_first"); // unplugged meanwhile
+	topbar_refresh_volume(get_volume_percent());
+	update_usb_line_row();
+}
+
+static void usb_line_confirm_closed(void *user) {
+	(void)user;
+	usb_line_confirming = false;
+	update_usb_line_row();
+}
+
+static void usb_line_toggled_cb(lv_event_t *e) {
+	(void)e;
+	if (usb_line_confirming) return;
+	if (!lv_obj_has_state(usb_line_switch, LV_STATE_CHECKED)) {
+		dacmode_set_enabled(false);
+		topbar_refresh_volume(get_volume_percent());
+		update_usb_line_row();
+		return;
+	}
+	char name[64];
+	dacmode_name(name, sizeof(name));
+	if (!usbaudio_active() && !name[0]) {
+		gui_notify_popup("usb_line_connect_first");
+		update_usb_line_row();
+		return;
+	}
+	// Full level into whatever hangs off that DAC: said before it happens.
+	usb_line_confirming = true;
+	confirm_show_with_cancel("usb_line_mode", "usb_line_confirm", "ok", usb_line_confirmed, NULL,
+							 NULL, usb_line_confirm_closed, NULL);
+}
+
 static void usbhost_confirm_closed(void *user) {
 	(void)user;
 	// Cancelled: the switch goes back to the setting, which never moved.
@@ -306,12 +366,14 @@ static void adb_poll_cb(lv_timer_t *timer) {
 	(void)timer;
 	update_adb_row();
 	update_usbhost_row();
+	update_usb_line_row();
 }
 
 static void screen_loaded_cb(lv_event_t *e) {
 	(void)e;
 	update_adb_row();
 	update_usbhost_row();
+	update_usb_line_row();
 	update_log_row();
 	update_bt_log_row(); // the card may have come or gone since
 	lv_timer_resume(adb_poll_timer);
@@ -333,6 +395,9 @@ void devoptions_init(gui_config_t *cfg) {
 	usbhost_row = settingsrow_toggle(container, "usbhost_mode", &usbhost_switch, usbhost_toggled_cb);
 	usbhost_note = add_note(container, "usbhost_note");
 	usbhost_status = add_note(container, "usbhost_held_idle");
+
+	settingsrow_toggle(container, "usb_line_mode", &usb_line_switch, usb_line_toggled_cb);
+	usb_line_note = add_note(container, "usb_line_note");
 
 	// The timed trial, underneath: what this setting grew out of. Still the
 	// right tool for a dongle the setting does not fix, because it changes
@@ -395,6 +460,7 @@ void devoptions_init(gui_config_t *cfg) {
 
 	update_adb_row();
 	update_usbhost_row();
+	update_usb_line_row();
 	update_log_row();
 	update_bt_log_row();
 

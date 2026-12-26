@@ -469,11 +469,15 @@ void audio_set_fade_mode(audio_fade_mode_t mode) {
 
 audio_fade_mode_t audio_get_fade_mode(void) { return fade_mode; }
 
-bool audio_crossfade_active(void) { return fade_enabled && fade_mode == AUDIO_FADE_CROSSFADE; }
+static volatile int fade_bypass;
+
+void audio_set_fade_bypass(bool on) { fade_bypass = on ? 1 : 0; }
+
+bool audio_crossfade_active(void) { return fade_enabled && !fade_bypass && fade_mode == AUDIO_FADE_CROSSFADE; }
 
 int audio_fade_seconds(void) { return fade_secs; }
 
-static bool sequential_fade_active(void) { return fade_enabled && fade_mode == AUDIO_FADE_OUT_IN; }
+static bool sequential_fade_active(void) { return fade_enabled && !fade_bypass && fade_mode == AUDIO_FADE_OUT_IN; }
 
 // Staged next track for overlapping crossfade transitions (protected by
 // audio_mutex). Cleared on any manual play/stop/freeze or queue invalidation.

@@ -8,6 +8,7 @@
 #include "src/gui/settings/screensaver.h"
 #include "src/gui/shell/theme.h"
 #include "src/gui/shell/volumereadout.h"
+#include "src/system/playback/device_state.h"
 #include "src/system/audio/alsa-controls.h"
 
 // GNOME's OSD look: a rounded pill, icon on the left, a slim scale, the number
@@ -171,12 +172,12 @@ static void slider_changed_cb(lv_event_t *e) {
 	(void)e;
 	int percent = (int)lv_slider_get_value(overlay_slider);
 
-	set_volume_percent(percent);
+	device_state_slide_volume_percent(percent);
 
 	// What the output is really at, which is not always what was asked for:
 	// line out holds a fixed level, and a pill showing a number the hardware
 	// ignored would be the one thing on screen saying otherwise.
-	percent = get_volume_percent();
+	percent = device_state_get_volume_percent();
 	lv_slider_set_value(overlay_slider, percent, LV_ANIM_OFF);
 	set_icon_for(percent);
 	shown_percent = percent;

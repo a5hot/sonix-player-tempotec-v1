@@ -1266,6 +1266,10 @@ static void arbitrate_port(bool audio_present) {
 static void announce_card(bool compat);
 static void announce_card_gone(void);
 
+static bool (*port_hook)(bool attached);
+
+void usbaudio_set_port_hook(bool (*hook)(bool attached)) { port_hook = hook; }
+
 void usbaudio_poll(void) {
 	// A compatibility change made from the playback thread (audio.c's fallback)
 	// is written to the config and its file here, on the thread they belong to.
@@ -1346,6 +1350,9 @@ void usbaudio_poll(void) {
 		if (usb_bus[0] && bus[0] && strcmp(bus, usb_bus) != 0) {
 			fprintf(stderr, "usbaudio: card%d now hangs off %s, not %s; the device was replaced\n", card, bus,
 					usb_bus);
+			if (active_card >= 0 && port_hook) {
+				port_hook(false); // before the new one is given a level
+			}
 			active_card = -1; // route it again, and take its own name and level
 		}
 		if (bus[0]) {
@@ -1390,13 +1397,14 @@ void usbaudio_poll(void) {
 		// afterwards.
 		probe_control_floor(card);
 		usbaudio_apply_volume(get_volume_percent());
+		const bool handled = port_hook && port_hook(true);
 		audio_set_output_device(pcm);
 
 		// Said out loud, once, on the way in. Held-role and trial attach
 		// notices are the probe's own and are already on this branch above;
 		// this one is the ordinary dual-role attach, which had none. Not for a
 		// card that was already there when the player started.
-		if (!initial) {
+		if (!initial && !handled) {
 			announce_card(usbaudio_compat_mode());
 		}
 	} else {
@@ -1408,8 +1416,9 @@ void usbaudio_poll(void) {
 		usb_ctl_floor_db = LONG_MIN;
 		swvolume_clear_usb_gain();
 		fprintf(stderr, "usbaudio: no USB playback device; playback goes back to the jacks\n");
+		const bool handled = port_hook && port_hook(false);
 		audio_set_output_device(NULL);
-		if (!initial) {
+		if (!initial && !handled) {
 			announce_card_gone();
 		}
 	}
@@ -1424,6 +1433,32 @@ void usbaudio_card_name(char *out, size_t out_size) {
 		return;
 	}
 	snprintf(out, out_size, "%s", active_name);
+}
+
+bool usbaudio_card_identity(char *id, size_t id_size, char *name, size_t name_size) {
+	id[0] = name[0] = '\0';
+	if (active_card < 0) {
+		return false;
+	}
+	char path[PATH_MAX];
+	char vendor[16] = "", product[16] = "";
+	if (usb_bus[0]) {
+		snprintf(path, sizeof(path), "%s/%s/idVendor", USB_AUDIO_BUS, usb_bus);
+		read_attr_line(path, vendor, sizeof(vendor));
+		snprintf(path, sizeof(path), "%s/%s/idProduct", USB_AUDIO_BUS, usb_bus);
+		read_attr_line(path, product, sizeof(product));
+		snprintf(path, sizeof(path), "%s/%s/product", USB_AUDIO_BUS, usb_bus);
+		read_attr_line(path, name, name_size);
+	}
+	if (vendor[0] && product[0]) {
+		snprintf(id, id_size, "%s:%s", vendor, product);
+	} else {
+		snprintf(id, id_size, "%s", active_name);
+	}
+	if (!name[0]) {
+		snprintf(name, name_size, "%s", active_name[0] ? active_name : "USB DAC");
+	}
+	return id[0] != '\0';
 }
 
 // ---------------------------------------------------------------------------
@@ -1509,7 +1544,7 @@ bool usbaudio_compat_active(void) { return active_card >= 0 && usbaudio_compat_m
 // "Headset", "FiiO K3"...), which is what tells two dongles apart. The prefix
 // is the tag in the language files, the name is appended here so the popup keeps
 // taking a finished sentence.
-#define USB_TOAST_MAX 192
+#define USB_TOAST_MAX 384 // two bytes a letter in half the languages
 
 static void announce_card(bool compat) {
 	char name[64];

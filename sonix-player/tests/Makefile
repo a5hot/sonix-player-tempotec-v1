@@ -284,6 +284,14 @@ $(BUILD)/test_swvolume: $(SWVOL_SRC) $(ROOT)/src/system/audio/swvolume.h \
 
 # The graphic EQ, PEQ and MSEB on stereo PCM -- the same eq_process() radio
 # stations go through. Plain C, no ALSA and no LVGL.
+.PHONY: dacmode
+dacmode: $(BUILD)/test_dacmode
+	$(BUILD)/test_dacmode
+$(BUILD)/test_dacmode: test_dacmode.c $(ROOT)/src/system/audio/dacmode.c $(ROOT)/src/system/audio/dacmode.h \
+                       stubs/lvgl/lvgl.h stubs/alsa/asoundlib.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) -Istubs $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LDLIBS)
+
 EQ_SRC = test_eq.c $(ROOT)/src/system/audio/eq.c $(ROOT)/src/system/core/config.c $(ROOT)/src/system/addons/addons.c
 .PHONY: eq
 eq: $(BUILD)/test_eq
@@ -473,6 +481,16 @@ $(BUILD)/test_dlna_cast_description: test_dlna_cast_description.c \
                                      $(ROOT)/src/system/net/wifi.h $(ROOT)/src/system/remote/dlna.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LDLIBS)
+
+# An album cast's session against a scripted renderer, with fast polls.
+.PHONY: castplay
+castplay: $(BUILD)/test_castplay
+	$(BUILD)/test_castplay
+
+$(BUILD)/test_castplay: test_castplay.c $(ROOT)/src/system/remote/castplay.c $(ROOT)/src/system/remote/castplay.h \
+                        $(ROOT)/src/system/remote/dlna_cast.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DCASTPLAY_POLL_MS=20 -o $@ $(filter %.c,$^) $(LDFLAGS) -lpthread
 
 .PHONY: dlnacast
 dlnacast: $(BUILD)/test_dlna_cast

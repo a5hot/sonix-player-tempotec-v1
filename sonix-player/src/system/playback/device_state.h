@@ -44,6 +44,13 @@ void device_state_get(device_state_t *out);
 // and no sysfs: cheap enough to call every second. GUI thread only.
 const song_metadata_t *device_state_loaded_metadata(const char **file_out);
 
+// An album cast (castplay.h): the loaded track and everything after it plays on
+// a DLNA renderer. False when there is no track, or no renderer to send it to.
+bool device_state_cast_start(void);
+// Answers CASTPLAY_EVENT_WANT_NEXT, and CASTPLAY_EVENT_ENDED.
+void device_state_cast_offer_next(void);
+void device_state_cast_ended(void);
+
 // Loads and starts playing a new file: reads its metadata (cached for
 // subsequent device_state_get() calls) and starts playback. Also (re)builds
 // the folder playback queue from the file's directory, so playback can
@@ -231,6 +238,8 @@ void device_state_change_volume(long amount);
 // Volume as the UI and the hardware keys deal with it: 0-100.
 int device_state_get_volume_percent(void);
 void device_state_change_volume_percent(int delta);
+// From a slider rather than a key: never moves a renderer's volume.
+void device_state_slide_volume_percent(int percent);
 
 // Re-reads the battery percentage from sysfs; call before device_state_get()
 // to refresh the value it reports.

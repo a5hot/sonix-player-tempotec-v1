@@ -33,6 +33,7 @@
 #include "src/system/device/clock.h"
 #include "src/system/pet/petwatch.h"
 #include "src/system/playback/device_state.h"
+#include "src/system/remote/castplay.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/remote/sonixlink.h"
 #include "src/system/streaming/qobuzcache.h"
@@ -887,7 +888,7 @@ static bool wifi_in_use(void) {
 		   jellyfincache_downloading() || jellyfinpage_waiting_for_track() || jellyfinpage_download_busy() ||
 		   wifi_busy() || wifi_scan_running() ||
 		   streaming_playback_active() || airplay_get_enabled() ||
-		   dlna_get_enabled() || sonixlink_get_enabled() ||
+		   dlna_get_enabled() || castplay_active() || sonixlink_get_enabled() ||
 		   wifitransfer_get_enabled() || qobuzcache_downloading_id() > 0 ||
 		   qobuzcache_network_wanted() || qobuzdl_busy() || tidalcache_downloading_id() > 0 || tidalcache_network_wanted() ||
 		   podcastcache_downloading_id() > 0 || podcastcache_network_wanted() || podcastdl_busy() ||
@@ -2276,7 +2277,10 @@ static void power_timer_cb(lv_timer_t *timer) {
 	// comes in over A2DP, so neither of the first two answers says anything
 	// about it. Streaming rather than merely active, because the mode left on
 	// with the phone paused is exactly the idle state the timer exists for.
-	bool playing = (audio_get_status() == AUDIO_STATUS_PLAYING) || radio_is_playing() || btreceiver_is_streaming();
+	// An album cast serves the renderer its tracks from here, paused ones too;
+	// left alone it ends by itself (see castplay.c).
+	bool playing = (audio_get_status() == AUDIO_STATUS_PLAYING) || radio_is_playing() || btreceiver_is_streaming() ||
+				   castplay_active();
 	if (playing) {
 		g_last_playing_ms = now;
 	}

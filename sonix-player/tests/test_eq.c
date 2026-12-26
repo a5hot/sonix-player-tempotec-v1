@@ -60,6 +60,51 @@ static void test_off_is_a_no_op(void) {
 	CHECK(memcmp(buf, original, sizeof(buf)) == 0);
 }
 
+// A line-out DAC gets the track as it is: every stage stands aside, and what
+// was switched on is still switched on afterwards.
+static void test_bypass_passes_everything(void) {
+	all_off();
+	mseb_set_enabled(true);
+	mseb_set_value(0, 80);
+	soundfield_set_width(160);
+	soundfield_set_enabled(true);
+	crossfeed_set_enabled(true);
+	balance_set_value(40);
+	balance_set_enabled(true);
+	mono_set_enabled(true);
+
+	short original[FRAMES * 2], buf[FRAMES * 2];
+	int32_t original32[FRAMES * 2], buf32[FRAMES * 2];
+	for (int i = 0; i < FRAMES * 2; i++) { // the two sides differ
+		original[i] = (short)((i * 7919) % 16001 - 8000);
+		original32[i] = original[i] * 65536 + i;
+	}
+	for (int on = 1; on >= 0; on--) {
+		eq_set_bypass(on);
+		memcpy(buf, original, sizeof(buf));
+		memcpy(buf32, original32, sizeof(buf32));
+		eq_process(buf, FRAMES, 2, RATE);
+		soundfield_process(buf, FRAMES, 2);
+		crossfeed_process(buf, FRAMES, 2, RATE);
+		mono_process(buf, FRAMES, 2);
+		balance_process(buf, FRAMES, 2);
+		eq_process_s32(buf32, FRAMES, 2, RATE);
+		soundfield_process_s32(buf32, FRAMES, 2);
+		crossfeed_process_s32(buf32, FRAMES, 2, RATE);
+		mono_process_s32(buf32, FRAMES, 2);
+		balance_process_s32(buf32, FRAMES, 2);
+		CHECK((memcmp(buf, original, sizeof(buf)) == 0) == on);
+		CHECK((memcmp(buf32, original32, sizeof(buf32)) == 0) == on);
+		CHECK(mseb_get_enabled() && soundfield_get_enabled() && crossfeed_get_enabled());
+		CHECK(mono_get_enabled() && balance_get_enabled());
+	}
+	soundfield_set_enabled(false);
+	crossfeed_set_enabled(false);
+	balance_set_enabled(false);
+	mono_set_enabled(false);
+	all_off();
+}
+
 static void test_graphic_eq_changes_samples(void) {
 	all_off();
 	eq_set_enabled(true);
@@ -450,6 +495,7 @@ int main(void) {
 	CHECK(eq_get_auto_level()); // missing setting keeps the historical default
 
 	test_off_is_a_no_op();
+	test_bypass_passes_everything();
 	test_graphic_eq_changes_samples();
 	test_peq_changes_samples();
 	test_mseb_changes_samples();

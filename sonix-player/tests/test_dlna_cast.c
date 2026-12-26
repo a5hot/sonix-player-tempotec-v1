@@ -62,7 +62,17 @@ uint64_t decoder_read_pcm_frames_s16(decoder_t *dec, uint64_t frame_count, short
 	return 0;
 }
 
+static bool cover(const char *path, unsigned char **data, size_t *size) {
+	(void)path;
+	*size = 9;
+	*data = malloc(*size);
+	memcpy(*data, "\x89PNG-data", *size);
+	return true;
+}
+
 int main(void) {
+	dlna_cast_set_cover_loader(cover);
+	char playing[256] = "";
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	char line[1200];
 	while (fgets(line, sizeof(line), stdin)) {
@@ -83,6 +93,30 @@ int main(void) {
 			printf("SELECT %d %d\n", index, dlna_cast_selected());
 		} else if (strncmp(line, "cast ", 5) == 0) {
 			printf("CAST %d\n", dlna_cast_play(line + 5) ? 1 : 0);
+		} else if (strncmp(line, "load ", 5) == 0 || strncmp(line, "next ", 5) == 0) {
+			// What an album cast sends: tags, and a track in advance.
+			dlna_cast_renderer_t target;
+			dlna_cast_tags_t tags = {.title = "Rock & <Roll>\x01", .artist = "Կոմիտաս", .album = "\"Live\""};
+			memset(tags.album + 6, 'x', sizeof(tags.album) - 9);
+			strcpy(tags.album + sizeof(tags.album) - 3, "\xD5"); // half a letter
+			char uri[256];
+			const char *error = NULL;
+			bool ok = dlna_cast_selected_renderer(&target);
+			if (line[0] == 'l') {
+				ok = ok && dlna_cast_load(&target, line + 5, &tags, playing, sizeof(playing), &error);
+				snprintf(uri, sizeof(uri), "%s", playing);
+			} else {
+				ok = ok && dlna_cast_load_next(&target, line + 5, &tags, playing, uri, sizeof(uri));
+			}
+			printf("SENT %d %s\n", ok ? 1 : 0, uri);
+		} else if (strcmp(line, "volume") == 0) {
+			dlna_cast_renderer_t target;
+			dlna_cast_selected_renderer(&target);
+			bool set = dlna_cast_set_volume(&target, 21);
+			dlna_cast_transport_t t;
+			bool ok = dlna_cast_transport(&target, &t);
+			printf("VOLUME %d %d %d %d %d %d %s\n", set, dlna_cast_get_volume(&target), ok, t.state == DLNA_CAST_PLAYING, t.position,
+				   t.duration, t.uri);
 		} else if (strcmp(line, "stop") == 0) {
 			dlna_cast_stop();
 			puts("STOP");

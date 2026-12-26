@@ -36,6 +36,7 @@
 #include "src/system/audio/alsa-controls.h"
 #include "src/system/playback/sleeptimer.h"
 #include "src/system/audio/usbaudio.h"
+#include "src/system/audio/dacmode.h"
 #include "src/system/audio/usbhostmode.h"
 #include "src/system/audio/usbhostprobe.h"
 #include "src/system/audio/audio.h"
@@ -2682,6 +2683,7 @@ int main(int argc, char **argv) {
 		}
 		set_volume_percent(level);
 	}
+	dacmode_init();
 
 	// "Remember track", once the first frames are on screen (see the timer).
 	//

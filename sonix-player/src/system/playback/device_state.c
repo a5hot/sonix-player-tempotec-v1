@@ -11,6 +11,7 @@
 #include "src/system/library/listeningstats.h"
 #include "src/system/library/metadata.h"
 #include "src/system/playback/playlist.h"
+#include "src/system/remote/castplay.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/streaming/jellyfincache.h"
 #include "src/system/streaming/podcast.h"
@@ -294,6 +295,15 @@ void device_state_remember_flush(void) {
 	remember.have = true;
 }
 
+static void playback_progress(double *current, double *total) {
+	audio_get_progress(current, total);
+	if (castplay_active()) {
+		double length = 0;
+		castplay_state(current, &length);
+		if (length > 0) *total = length; // else the file's own, once it is known
+	}
+}
+
 void device_state_get(device_state_t *out) {
 	if (!out)
 		return;
@@ -342,7 +352,13 @@ void device_state_get(device_state_t *out) {
 	} else {
 		out->status = audio_get_status();
 		audio_get_current_file(out->current_file, sizeof(out->current_file));
-		audio_get_progress(&out->progress_current_secs, &out->progress_total_secs);
+		playback_progress(&out->progress_current_secs, &out->progress_total_secs);
+		if (castplay_active()) {
+			castplay_status_t there = castplay_state(NULL, NULL);
+			out->status = there == CASTPLAY_PLAYING	 ? AUDIO_STATUS_PLAYING
+						  : there == CASTPLAY_PAUSED ? AUDIO_STATUS_PAUSED
+													 : AUDIO_STATUS_STOPPED;
+		}
 
 		// While a skip button is held the position shown is the one the thumb
 		// has run to, not the one the decoder is at: the seek itself happens
@@ -371,7 +387,7 @@ void device_state_get(device_state_t *out) {
 	out->battery_percent[sizeof(out->battery_percent) - 1] = '\0';
 	out->battery_charging = read_battery_charging();
 
-	out->volume = get_volume_percent();
+	out->volume = device_state_get_volume_percent();
 }
 
 const song_metadata_t *device_state_loaded_metadata(const char **file_out) {
@@ -731,6 +747,30 @@ void device_state_refresh_normalization(void) {
 	device_state_sync_crossfade();
 }
 
+static dlna_cast_tags_t cast_tags(const song_metadata_t *meta) {
+	dlna_cast_tags_t tags;
+	snprintf(tags.title, sizeof(tags.title), "%s", meta->title);
+	snprintf(tags.artist, sizeof(tags.artist), "%s", meta->artist);
+	snprintf(tags.album, sizeof(tags.album), "%s", meta->album);
+	return tags;
+}
+
+// An album cast is on: the renderer plays the loaded track, and here it is only
+// kept loaded, paused, so the screens and the queue have it. False when there
+// is none and the track is for the decoder.
+static bool play_on_renderer(double start) {
+	if (!castplay_active()) return false;
+	// What a phone pushed over DLNA was meant for this player.
+	if (dlna_owns_path(current_metadata_file)) {
+		castplay_stop();
+		return false;
+	}
+	dlna_cast_tags_t tags = cast_tags(&current_metadata);
+	if (!castplay_play(current_metadata_file, &tags, start)) return false;
+	audio_play_paused(current_metadata_file, start > 0 ? start : 0);
+	return true;
+}
+
 // Loads metadata for `filepath` and starts playback, without touching the
 // folder queue. Shared by fresh selections, queue advances, and replays.
 //
@@ -804,7 +844,9 @@ static void load_and_play_at(const char *filepath, double position) {
 		podcastbookmark_clear(current_metadata_file);
 	}
 
-	if (position > 0) {
+	if (play_on_renderer(position)) {
+		// The renderer has it.
+	} else if (position > 0) {
 		audio_play_at(current_metadata_file, position);
 	} else {
 		audio_play(current_metadata_file);
@@ -835,6 +877,8 @@ static void load_paused(const char *filepath) {
 	apply_track_speed();
 
 	audio_play_paused(current_metadata_file, 0);
+	dlna_cast_tags_t tags = cast_tags(&current_metadata);
+	castplay_hold(current_metadata_file, &tags);
 	audiobook_suppress_rewind_once();
 
 	interrupted_file[0] = '\0';
@@ -1048,7 +1092,7 @@ void device_state_play_file_at(const char *filepath, double position) {
 	apply_track_normalization(current_metadata_file, &current_metadata);
 	apply_track_speed();
 
-	audio_play_at(current_metadata_file, position);
+	if (!play_on_renderer(position)) audio_play_at(current_metadata_file, position);
 
 	queue_persist();
 }
@@ -2091,6 +2135,12 @@ audio_status_t device_state_toggle_play_pause(void) {
 		return AUDIO_STATUS_PLAYING;
 	}
 
+	if (castplay_active()) {
+		// A track that ended there is sent again from its start.
+		if (!castplay_toggle() && current_metadata_file[0]) load_and_play_at(current_metadata_file, 0);
+		return castplay_state(NULL, NULL) == CASTPLAY_PLAYING ? AUDIO_STATUS_PLAYING : AUDIO_STATUS_PAUSED;
+	}
+
 	switch (audio_get_status()) {
 	case AUDIO_STATUS_PLAYING:
 		audio_pause();
@@ -2178,7 +2228,7 @@ void device_state_scrub_by(double delta) {
 	}
 	double current = 0;
 	double total = 0;
-	audio_get_progress(&current, &total);
+	playback_progress(&current, &total);
 	if (total <= 0) {
 		return; // nothing with a length to run through: a live stream
 	}
@@ -2230,6 +2280,12 @@ void device_state_seek(double seconds) {
 	// longer means anything.
 	scrub_cancel();
 
+	if (castplay_active()) {
+		if (castplay_state(NULL, NULL) == CASTPLAY_STOPPED) load_and_play_at(current_metadata_file, seconds);
+		else castplay_seek(seconds);
+		return;
+	}
+
 	// If playback already ended, restart the current track first so seeking
 	// (e.g. dragging the slider or hitting prev) resumes playback intuitively
 	// instead of silently doing nothing.
@@ -2239,14 +2295,65 @@ void device_state_seek(double seconds) {
 	audio_seek(seconds);
 }
 
-void device_state_stop(void) { audio_stop(); }
+void device_state_stop(void) {
+	castplay_stop();
+	audio_stop();
+}
+
+bool device_state_cast_start(void) {
+	if (!current_metadata_file[0] || radio_is_active()) return false;
+	double current = 0, total = 0;
+	audio_get_progress(&current, &total);
+	if (audio_get_status() == AUDIO_STATUS_STOPPED) current = 0;
+	dlna_cast_tags_t tags = cast_tags(&current_metadata);
+	audio_pause();
+	return castplay_start(current_metadata_file, &tags, current);
+}
+
+void device_state_cast_offer_next(void) {
+	// A book and an episode may be asked to stop at their end, and what follows
+	// the last track of a record is only settled when it gets there.
+	if (audiobook_is_playing() || podcastcache_is_episode(current_metadata_file)) return;
+	playlist_resync_to_current();
+	if (playlist_at_end() && playlist_get_mode() != PLAYBACK_MODE_REPEAT_ONE &&
+		(device_state_album_chaining() || device_state_folder_chaining())) {
+		return;
+	}
+	char raw[512], path[512];
+	if (!playlist_peek_auto(raw, sizeof(raw)) || !resolve_ready_for_crossfade(raw, path, sizeof(path))) return;
+	static song_metadata_t meta; // large, and this is the interface's thread
+	memset(&meta, 0, sizeof(meta));
+	metadata_read(path, &meta);
+	dlna_cast_tags_t tags = cast_tags(&meta);
+	castplay_offer_next(path, &tags);
+}
+
+void device_state_cast_ended(void) {
+	// Left where the renderer was, for play to go on from there. Nothing to do
+	// when something else has already started here.
+	double position = 0, duration = 0;
+	castplay_state(&position, &duration);
+	if (audio_get_status() != AUDIO_STATUS_PAUSED) return;
+	audio_seek(duration > 0 && position > duration - 5 ? 0 : position);
+}
 
 void device_state_set_volume(long volume) { set_volume(volume); }
 
 void device_state_change_volume(long amount) { change_volume(amount); }
 
-int device_state_get_volume_percent(void) { return get_volume_percent(); }
+int device_state_get_volume_percent(void) {
+	int there = castplay_volume();
+	return there >= 0 ? there : get_volume_percent();
+}
 
-void device_state_change_volume_percent(int delta) { change_volume_percent(delta); }
+void device_state_change_volume_percent(int delta) {
+	if (!castplay_change_volume(delta)) change_volume_percent(delta);
+}
+
+void device_state_slide_volume_percent(int percent) {
+	// A slider dragged by accident goes to the top in one move. The renderer
+	// may be driving loudspeakers, so only the keys reach it.
+	if (castplay_volume() < 0) set_volume_percent(percent);
+}
 
 void device_state_refresh_battery(void) { sync_battery_from_sysfs(); }

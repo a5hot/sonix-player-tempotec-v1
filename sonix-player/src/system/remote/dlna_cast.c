@@ -70,7 +70,12 @@ typedef struct {
 	char features[192]; // the fourth field of protocolInfo, and the
 						// contentFeatures.dlna.org response header
 } media_service_t;
-static media_service_t media;
+// Three, because an album cast has the renderer reading ahead: the track it
+// plays, the one it was given to go on with, and the one it has just left.
+#define MEDIA_SLOTS 3
+static media_service_t media[MEDIA_SLOTS];
+static int media_slot;
+static bool (*cover_loader)(const char *path, unsigned char **data, size_t *size);
 static int media_listener = -1;
 static unsigned token_sequence;
 static uint16_t media_port;
@@ -290,6 +295,7 @@ bool dlna_cast_parse_description(const char *xml, const char *location, dlna_cas
 	if (!list || !list_end) { free(dev); return false; }
 	char service_type[160] = "", control[CONTROL_MAX] = "";
 	char manager_type[160] = "", manager[CONTROL_MAX] = "";
+	char rendering_type[160] = "", rendering[CONTROL_MAX] = "";
 	const char *svc = list;
 	while ((svc = strstr(svc, "<service")) && svc < list_end) {
 		const char *svc_end = strstr(svc, "</service>");
@@ -311,10 +317,13 @@ bool dlna_cast_parse_description(const char *xml, const char *location, dlna_cas
 				// asked, not deduced.
 				snprintf(manager_type, sizeof(manager_type), "%s", st);
 				snprintf(manager, sizeof(manager), "%s", cu);
+			} else if (strstr(st, ":RenderingControl:") && !rendering[0]) {
+				snprintf(rendering_type, sizeof(rendering_type), "%s", st);
+				snprintf(rendering, sizeof(rendering), "%s", cu);
 			}
 		}
 		free(section);
-		if (control[0] && manager[0]) break;
+		if (control[0] && manager[0] && rendering[0]) break;
 		svc = svc_end + 10;
 	}
 	free(dev);
@@ -325,6 +334,11 @@ bool dlna_cast_parse_description(const char *xml, const char *location, dlna_cas
 	out->manager_type[0] = '\0';
 	if (manager[0] && resolve_url(location, manager, out->manager_url, sizeof(out->manager_url))) {
 		snprintf(out->manager_type, sizeof(out->manager_type), "%s", manager_type);
+	}
+	out->rendering_url[0] = '\0';
+	out->rendering_type[0] = '\0';
+	if (rendering[0] && resolve_url(location, rendering, out->rendering_url, sizeof(out->rendering_url))) {
+		snprintf(out->rendering_type, sizeof(out->rendering_type), "%s", rendering_type);
 	}
 	snprintf(out->name, sizeof(out->name), "%s", name[0] ? name : "DLNA renderer");
 	snprintf(out->location, sizeof(out->location), "%s", location);
@@ -682,6 +696,23 @@ static void http_date(char *out, size_t size) {
 			 MONTHS[tm.tm_mon % 12], tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec);
 }
 
+static void serve_cover(int client, const char *path, bool head) {
+	unsigned char *data = NULL;
+	size_t size = 0;
+	if (!cover_loader || !cover_loader(path, &data, &size) || size < 4) {
+		free(data);
+		const char response[] = "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+		send_all(client, response, sizeof(response) - 1);
+		return;
+	}
+	char headers[256];
+	snprintf(headers, sizeof(headers),
+			 "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: %s\r\nContent-Length: %zu\r\n\r\n",
+			 memcmp(data, "\x89PNG", 4) == 0 ? "image/png" : "image/jpeg", size);
+	if (send_all(client, headers, strlen(headers)) && !head) send_all(client, data, size);
+	free(data);
+}
+
 static void serve_media_client(int client) {
 	struct timeval timeout = {.tv_sec = 4, .tv_usec = 0};
 	struct timeval send_timeout = {.tv_sec = 12, .tv_usec = 0};
@@ -705,10 +736,19 @@ static void serve_media_client(int client) {
 		const char response[] = "HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 		send_all(client, response, sizeof(response) - 1); return;
 	}
-	media_service_t service;
+	media_service_t service = {0};
+	const char *token = strncmp(uri, "/sonix/", 7) == 0 ? uri + 7 : "";
+	size_t token_len = strcspn(token, "/");
 	pthread_mutex_lock(&media_lock);
-	service = media;
+	for (int i = 0; i < MEDIA_SLOTS; i++) {
+		if (media[i].token[0] && strlen(media[i].token) == token_len && !strncmp(media[i].token, token, token_len))
+			service = media[i];
+	}
 	pthread_mutex_unlock(&media_lock);
+	if (service.token[0] && strcmp(token + token_len, "/cover") == 0) {
+		serve_cover(client, service.path, head);
+		return;
+	}
 	// The name carries the token and the format's extension, both of which a
 	// renderer may look at: the token so that one cast's URL is not another's,
 	// the extension because several decide what a stream is from its name.
@@ -865,22 +905,44 @@ static bool ensure_media_server(void) {
 }
 
 // What the server answers with, published in one piece under the media lock.
+// With `keep`, the address of a track being played, that one stays available
+// beside it.
 static void media_publish(const char *path, const char *token, const char *suffix, const char *mime,
-						  const char *features) {
+						  const char *features, const char *keep) {
 	pthread_mutex_lock(&media_lock);
-	snprintf(media.path, sizeof(media.path), "%s", path ? path : "");
-	snprintf(media.token, sizeof(media.token), "%s", token ? token : "");
-	snprintf(media.suffix, sizeof(media.suffix), "%s", suffix ? suffix : "");
-	snprintf(media.mime, sizeof(media.mime), "%s", mime ? mime : "");
-	snprintf(media.features, sizeof(media.features), "%s", features ? features : "");
+	if (!keep) memset(media, 0, sizeof(media));
+	do media_slot = (media_slot + 1) % MEDIA_SLOTS;
+	while (keep && media[media_slot].token[0] && strstr(keep, media[media_slot].token));
+	media_service_t *slot = &media[media_slot];
+	snprintf(slot->path, sizeof(slot->path), "%s", path ? path : "");
+	snprintf(slot->token, sizeof(slot->token), "%s", token ? token : "");
+	snprintf(slot->suffix, sizeof(slot->suffix), "%s", suffix ? suffix : "");
+	snprintf(slot->mime, sizeof(slot->mime), "%s", mime ? mime : "");
+	snprintf(slot->features, sizeof(slot->features), "%s", features ? features : "");
 	pthread_mutex_unlock(&media_lock);
 }
 
 static void media_withdraw(void) {
 	pthread_mutex_lock(&media_lock);
-	media.token[0] = '\0';
-	media.path[0] = '\0';
+	memset(media, 0, sizeof(media));
 	pthread_mutex_unlock(&media_lock);
+}
+
+void dlna_cast_withdraw(void) { media_withdraw(); }
+
+void dlna_cast_set_cover_loader(bool (*loader)(const char *path, unsigned char **data, size_t *size)) {
+	cover_loader = loader;
+}
+
+// Cuts a UTF-8 character that ran out of room off the end of `text`: half of
+// one makes the whole document invalid, and the renderer refuses the track.
+static void trim_utf8(char *text) {
+	size_t len = strlen(text), start = len;
+	while (start > 0 && ((unsigned char)text[start - 1] & 0xC0) == 0x80) start--;
+	if (start == 0) return;
+	unsigned char lead = (unsigned char)text[start - 1];
+	size_t need = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0;
+	if (len - start < need) text[start - 1] = '\0';
 }
 
 static void xml_escape(const char *src, char *out, size_t size) {
@@ -888,11 +950,13 @@ static void xml_escape(const char *src, char *out, size_t size) {
 	if (!src) src = "";
 	for (; *src && used + 7 < size; src++) {
 		const char *rep = NULL;
+		if ((unsigned char)*src < 0x20) continue; // not allowed in XML at all
 		switch (*src) { case '&': rep = "&amp;"; break; case '<': rep = "&lt;"; break; case '>': rep = "&gt;"; break; case '\"': rep = "&quot;"; break; case '\'': rep = "&apos;"; break; }
 		if (rep) { size_t n = strlen(rep); memcpy(out + used, rep, n); used += n; }
 		else out[used++] = *src;
 	}
 	out[used] = '\0';
+	trim_utf8(out);
 }
 
 // One SOAP action against one service. The response is handed back malloc'd
@@ -900,19 +964,20 @@ static void xml_escape(const char *src, char *out, size_t size) {
 // does -- and dropped for the rest.
 static bool soap_call(const char *url, const char *service_type, const char *action, const char *arguments,
 					  char **response, size_t limit) {
-	char body[8192], extra[512];
-	int n = snprintf(body, sizeof(body),
+	char *body = NULL, extra[512];
+	int n = asprintf(&body,
 		"<?xml version=\"1.0\" encoding=\"utf-8\"?>"
 		"<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
 		"<s:Body><u:%s xmlns:u=\"%s\">%s</u:%s></s:Body></s:Envelope>",
 		action, service_type, arguments ? arguments : "", action);
-	if (n < 0 || (size_t)n >= sizeof(body)) return false;
+	if (n < 0) return false;
 	snprintf(extra, sizeof(extra), "SOAPAction: \"%s#%s\"\r\n", service_type, action);
 	http_req_t req = {.method = "POST", .extra_headers = extra, .body = body,
 		.body_len = strlen(body), .content_type = "text/xml; charset=\"utf-8\"", .allow_empty_body = true};
 	char *received = NULL;
 	int status = 0;
 	bool ok = http_request(url, &req, &received, NULL, limit, 8, &status);
+	free(body);
 	if (!ok || status < 200 || status >= 300) {
 		free(received);
 		return false;
@@ -1036,23 +1101,21 @@ static bool flac_to_wav(const char *flac_path, char *wav_path, size_t size) {
 	return ok;
 }
 
-static void *cast_worker(void *arg) {
-	char path[PATH_MAXIMUM];
-	snprintf(path, sizeof(path), "%s", (char *)arg);
-	free(arg);
+// Publishes `path` and hands it to the renderer through `action`, whose two
+// arguments are called <prefix>URI and <prefix>URIMetaData. NULL on success,
+// else what to tell the user.
+//
+// Without tags the track goes by its file name, which is all a single cast
+// ever said.
+static const char *offer_track(const dlna_cast_renderer_t *target, const char *path, const dlna_cast_tags_t *tags,
+							   const char *keep, const char *action, const char *prefix, char *uri, size_t uri_size) {
 	struct stat st;
 	if (stat(path, &st) != 0 || !S_ISREG(st.st_mode) || access(path, R_OK) != 0) {
-		set_message("This track cannot be shared over DLNA"); goto done;
+		return "This track cannot be shared over DLNA";
 	}
-	if (!ensure_media_server()) { set_message("Could not start the DLNA media server"); goto done; }
+	if (!ensure_media_server()) return "Could not start the DLNA media server";
 	char ip[40] = "";
-	if (!wifi_interface_address(ip, sizeof(ip)) || !ip[0]) { set_message("Wi-Fi is not connected"); goto done; }
-	dlna_cast_renderer_t target;
-	pthread_mutex_lock(&cast_lock);
-	int choice = selected_renderer;
-	if (choice < 0 || choice >= renderer_count) { pthread_mutex_unlock(&cast_lock); set_message("Choose a DLNA renderer first"); goto done; }
-	target = renderers[choice];
-	pthread_mutex_unlock(&cast_lock);
+	if (!wifi_interface_address(ip, sizeof(ip)) || !ip[0]) return "Wi-Fi is not connected";
 
 	// How this renderer wants the format spelled, asked of its own sink list
 	// (see choose_mime()). A renderer that does not say it plays FLAC gets a
@@ -1061,18 +1124,19 @@ static void *cast_worker(void *arg) {
 	// MIME type (issue #365).
 	const media_format_t *format = format_for_path(path);
 	char mime[MIME_MAX] = "application/octet-stream";
-	bool sink_speaks_flac = format && choose_mime(&target, format, mime, sizeof(mime));
+	bool sink_speaks_flac = format && choose_mime(target, format, mime, sizeof(mime));
 	char serve_path[PATH_MAXIMUM] = "";
 	const char *serve = path;
 	const media_format_t *serve_format = format;
 	if (format && !strcasecmp(format->extension, ".flac") && !sink_speaks_flac) {
-		if (!flac_to_wav(path, serve_path, sizeof(serve_path))) {
-			set_message("This FLAC track cannot be sent");
-			goto done;
-		}
+		// One converted file at a time: the one being played would be deleted
+		// to make the next, so such a renderer gets no track in advance.
+		if (keep) return "This FLAC track cannot be sent";
+		if (!flac_to_wav(path, serve_path, sizeof(serve_path))) return "This FLAC track cannot be sent";
 		serve = serve_path;
 		serve_format = format_for_path(serve);
-		(void)choose_mime(&target, serve_format, mime, sizeof(mime));
+		(void)choose_mime(target, serve_format, mime, sizeof(mime));
+		if (stat(serve, &st) != 0) return "This FLAC track cannot be sent";
 	}
 	char suffix[SUFFIX_MAX];
 	snprintf(suffix, sizeof(suffix), "%s", serve_format ? serve_format->extension : "");
@@ -1084,33 +1148,62 @@ static void *cast_worker(void *arg) {
 	char token[TOKEN_MAX];
 	snprintf(token, sizeof(token), "%08x%08x", (unsigned)getpid(), serial ^ (unsigned)time(NULL));
 	pthread_mutex_unlock(&media_lock);
-	media_publish(serve, token, suffix, mime, features);
+	media_publish(serve, token, suffix, mime, features, keep);
 
-	char uri[URL_MAX];
-	if (snprintf(uri, sizeof(uri), "http://%s:%u/sonix/%s/track%s", ip, media_port, token, suffix) >= (int)sizeof(uri)) {
-		set_message("Could not build the track URL"); goto done;
-	}
+	char origin[96];
+	snprintf(origin, sizeof(origin), "http://%s:%u/sonix/%s", ip, media_port, token);
+	if (snprintf(uri, uri_size, "%s/track%s", origin, suffix) >= (int)uri_size) return "Could not build the track URL";
 	const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
-	char title_source[160], safe_uri[256], safe_title[960];
+	char title_source[160], safe_uri[256], safe_title[960], extra[2400] = "";
 	size_t title_len = strnlen(base, sizeof(title_source) - 1);
 	memcpy(title_source, base, title_len);
 	title_source[title_len] = '\0';
-	xml_escape(title_source, safe_title, sizeof(safe_title));
+	xml_escape(tags && tags->title[0] ? tags->title : title_source, safe_title, sizeof(safe_title));
 	xml_escape(uri, safe_uri, sizeof(safe_uri));
-	char metadata[2048], args[7600];
+	if (tags) {
+		char artist[960], album[960];
+		xml_escape(tags->artist, artist, sizeof(artist));
+		xml_escape(tags->album, album, sizeof(album));
+		size_t used = 0;
+		if (artist[0]) used += (size_t)snprintf(extra + used, sizeof(extra) - used, "<upnp:artist>%s</upnp:artist>", artist);
+		if (album[0]) used += (size_t)snprintf(extra + used, sizeof(extra) - used, "<upnp:album>%s</upnp:album>", album);
+		if (cover_loader) snprintf(extra + used, sizeof(extra) - used, "<upnp:albumArtURI>%s/cover</upnp:albumArtURI>", origin);
+	}
 	// The fourth field of protocolInfo is the feature string, not a star: a
 	// DLNA renderer reads it (and contentFeatures.dlna.org) to decide whether
 	// it can play the track at all. The size lets a renderer that wants the
 	// whole file ahead of time know how much that is.
-	snprintf(metadata, sizeof(metadata),
+	char *metadata = NULL, *safe_metadata = NULL, *args = NULL;
+	bool accepted = false;
+	int length = asprintf(&metadata,
 		"<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
-		"<item id=\"0\" parentID=\"0\" restricted=\"1\"><dc:title>%s</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class>"
+		"<item id=\"0\" parentID=\"0\" restricted=\"1\"><dc:title>%s</dc:title>%s<upnp:class>object.item.audioItem.musicTrack</upnp:class>"
 		"<res protocolInfo=\"http-get:*:%s:%s\" size=\"%llu\">%s</res></item></DIDL-Lite>",
-		safe_title, mime, features, (unsigned long long)st.st_size, safe_uri);
-	char safe_metadata[7000]; xml_escape(metadata, safe_metadata, sizeof(safe_metadata));
-	snprintf(args, sizeof(args), "<InstanceID>0</InstanceID><CurrentURI>%s</CurrentURI><CurrentURIMetaData>%s</CurrentURIMetaData>", safe_uri, safe_metadata);
+		safe_title, extra, mime, features, (unsigned long long)st.st_size, safe_uri);
+	size_t room = length > 0 ? (size_t)length * 6 + 8 : 0; // the longest escape is six letters
+	if (room && (safe_metadata = malloc(room)) != NULL) {
+		xml_escape(metadata, safe_metadata, room);
+		if (asprintf(&args, "<InstanceID>0</InstanceID><%sURI>%s</%sURI><%sURIMetaData>%s</%sURIMetaData>", prefix, safe_uri,
+					 prefix, prefix, safe_metadata, prefix) >= 0) {
+			accepted = soap(target, action, args);
+			free(args);
+		}
+	}
+	if (length >= 0) free(metadata);
+	free(safe_metadata);
+	return accepted ? NULL : "Renderer rejected the track";
+}
+
+static void *cast_worker(void *arg) {
+	char path[PATH_MAXIMUM];
+	snprintf(path, sizeof(path), "%s", (char *)arg);
+	free(arg);
+	dlna_cast_renderer_t target;
+	if (!dlna_cast_selected_renderer(&target)) { set_message("Choose a DLNA renderer first"); goto done; }
 	set_message("Connecting to renderer…");
-	if (!soap(&target, "SetAVTransportURI", args)) { set_message("Renderer rejected the track"); goto done; }
+	char uri[URL_MAX];
+	const char *error = offer_track(&target, path, NULL, NULL, "SetAVTransportURI", "Current", uri, sizeof(uri));
+	if (error) { set_message(error); goto done; }
 	if (!soap(&target, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")) { set_message("Track queued, but renderer could not start playback"); goto done; }
 	{
 		char msg[160]; snprintf(msg, sizeof(msg), "Playing on %s", target.name); set_message(msg);
@@ -1118,6 +1211,107 @@ static void *cast_worker(void *arg) {
 done:
 	pthread_mutex_lock(&cast_lock); casting = false; pthread_mutex_unlock(&cast_lock);
 	return NULL;
+}
+
+bool dlna_cast_selected_renderer(dlna_cast_renderer_t *out) {
+	pthread_mutex_lock(&cast_lock);
+	bool chosen = selected_renderer >= 0 && selected_renderer < renderer_count;
+	if (chosen) *out = renderers[selected_renderer];
+	pthread_mutex_unlock(&cast_lock);
+	return chosen;
+}
+
+bool dlna_cast_open(const char *location, dlna_cast_renderer_t *out) {
+	if (!get_renderer(location, out)) return false;
+	pthread_mutex_lock(&cast_lock);
+	if (!scanning) { // a search in progress is about to list it by itself
+		int at = 0;
+		while (at < renderer_count && strcmp(renderers[at].location, location) != 0) at++;
+		if (at == DLNA_CAST_MAX_TARGETS) at--;
+		renderers[at] = *out;
+		if (at == renderer_count) renderer_count++;
+		selected_renderer = at;
+	}
+	pthread_mutex_unlock(&cast_lock);
+	return true;
+}
+
+bool dlna_cast_load(const dlna_cast_renderer_t *renderer, const char *path, const dlna_cast_tags_t *tags,
+					char *uri_out, size_t uri_size, const char **error) {
+	*error = offer_track(renderer, path, tags, NULL, "SetAVTransportURI", "Current", uri_out, uri_size);
+	if (!*error && !dlna_cast_command(renderer, "Play")) *error = "Track queued, but renderer could not start playback";
+	return !*error;
+}
+
+bool dlna_cast_load_next(const dlna_cast_renderer_t *renderer, const char *path, const dlna_cast_tags_t *tags,
+						 const char *playing_uri, char *uri_out, size_t uri_size) {
+	return !offer_track(renderer, path, tags, playing_uri, "SetNextAVTransportURI", "Next", uri_out, uri_size);
+}
+
+bool dlna_cast_command(const dlna_cast_renderer_t *renderer, const char *action) {
+	return soap(renderer, action, strcmp(action, "Play") == 0 ? "<InstanceID>0</InstanceID><Speed>1</Speed>"
+															  : "<InstanceID>0</InstanceID>");
+}
+
+bool dlna_cast_seek(const dlna_cast_renderer_t *renderer, int seconds) {
+	if (seconds < 0) seconds = 0;
+	char args[160];
+	snprintf(args, sizeof(args), "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>%02d:%02d:%02d</Target>",
+			 seconds / 3600, seconds / 60 % 60, seconds % 60);
+	return soap(renderer, "Seek", args);
+}
+
+// "H+:MM:SS[.F]", or -1 for anything else: NOT_IMPLEMENTED is a common answer.
+static int parse_clock(const char *text) {
+	int h, m, s;
+	return sscanf(text, "%d:%d:%d", &h, &m, &s) == 3 && h >= 0 && m >= 0 && s >= 0 ? h * 3600 + m * 60 + s : -1;
+}
+
+bool dlna_cast_transport(const dlna_cast_renderer_t *renderer, dlna_cast_transport_t *out) {
+	*out = (dlna_cast_transport_t){.state = DLNA_CAST_BUSY, .position = -1};
+	char *response = NULL, text[64] = "";
+	if (!soap_call(renderer->control_url, renderer->service_type, "GetTransportInfo", "<InstanceID>0</InstanceID>",
+				   &response, 16 * 1024) || !response) {
+		return false;
+	}
+	bool known = xml_value(response, "CurrentTransportState", text, sizeof(text));
+	free(response);
+	if (!known) return false;
+	if (!strcmp(text, "PLAYING")) out->state = DLNA_CAST_PLAYING;
+	else if (!strcmp(text, "PAUSED_PLAYBACK")) out->state = DLNA_CAST_PAUSED;
+	else if (!strcmp(text, "STOPPED") || !strcmp(text, "NO_MEDIA_PRESENT")) out->state = DLNA_CAST_STOPPED;
+
+	// The place is an extra: without it the renderer is still followed.
+	response = NULL;
+	if (soap_call(renderer->control_url, renderer->service_type, "GetPositionInfo", "<InstanceID>0</InstanceID>",
+				  &response, 64 * 1024) && response) {
+		if (xml_value(response, "RelTime", text, sizeof(text))) out->position = parse_clock(text);
+		if (xml_value(response, "TrackDuration", text, sizeof(text))) out->duration = parse_clock(text);
+		if (out->duration < 0) out->duration = 0;
+		if (xml_value(response, "TrackURI", out->uri, sizeof(out->uri))) xml_unescape(out->uri);
+	}
+	free(response);
+	return true;
+}
+
+int dlna_cast_get_volume(const dlna_cast_renderer_t *renderer) {
+	char *response = NULL, text[16] = "";
+	if (!renderer->rendering_url[0] ||
+		!soap_call(renderer->rendering_url, renderer->rendering_type, "GetVolume",
+				   "<InstanceID>0</InstanceID><Channel>Master</Channel>", &response, 16 * 1024) || !response) {
+		return -1;
+	}
+	bool known = xml_value(response, "CurrentVolume", text, sizeof(text));
+	free(response);
+	return known && isdigit((unsigned char)text[0]) ? atoi(text) : -1;
+}
+
+bool dlna_cast_set_volume(const dlna_cast_renderer_t *renderer, int percent) {
+	char args[160];
+	snprintf(args, sizeof(args), "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>%d</DesiredVolume>",
+			 percent);
+	return renderer->rendering_url[0] &&
+		   soap_call(renderer->rendering_url, renderer->rendering_type, "SetVolume", args, NULL, 16 * 1024);
 }
 
 bool dlna_cast_play(const char *path) {

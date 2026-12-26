@@ -1982,8 +1982,14 @@ static void chain_run_pass(int n, int channels, float step) {
 	slots_run_pass(pass_buf, n, channels, MSEB_FILTERS, CHAIN_SLOTS);
 }
 
+// Set while a line-out DAC has the sound (dacmode.c). Every stage below answers
+// to it, and none of their settings know about it.
+static volatile int effects_bypass;
+
+void eq_set_bypass(bool on) { effects_bypass = on ? 1 : 0; }
+
 static bool process_prepare(int frame_count, int channels, int sample_rate) {
-	if ((!eq_enabled && !mseb_enabled && !peq_enabled) || frame_count <= 0 || sample_rate <= 0) {
+	if (effects_bypass || (!eq_enabled && !mseb_enabled && !peq_enabled) || frame_count <= 0 || sample_rate <= 0) {
 		return false;
 	}
 	if (channels > EQ_MAX_CHANNELS) {
@@ -2114,7 +2120,7 @@ void balance_set_value(int tenths_db) {
 int balance_get_value(void) { return bal_tenths; }
 
 void balance_process(short *frames, int frame_count, int channels) {
-	if (!bal_enabled || bal_tenths == BALANCE_CENTRE || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !bal_enabled || bal_tenths == BALANCE_CENTRE || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 
@@ -2129,7 +2135,7 @@ void balance_process(short *frames, int frame_count, int channels) {
 }
 
 void balance_process_s32(int32_t *frames, int frame_count, int channels) {
-	if (!bal_enabled || bal_tenths == BALANCE_CENTRE || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !bal_enabled || bal_tenths == BALANCE_CENTRE || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 
@@ -2152,7 +2158,7 @@ bool mono_get_enabled(void) { return mono_enabled != 0; }
 // The mean of the two channels, rounded towards zero: it cannot leave the
 // range of either.
 void mono_process(short *frames, int frame_count, int channels) {
-	if (!mono_enabled || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !mono_enabled || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 	for (int n = 0; n < frame_count; n++) {
@@ -2163,7 +2169,7 @@ void mono_process(short *frames, int frame_count, int channels) {
 }
 
 void mono_process_s32(int32_t *frames, int frame_count, int channels) {
-	if (!mono_enabled || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !mono_enabled || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 	for (int n = 0; n < frame_count; n++) {
@@ -2177,7 +2183,7 @@ void soundfield_process(short *frames, int frame_count, int channels) {
 	int w = sf_width;
 	// Stereo only, exactly as the original: there is no width to speak of in a
 	// mono stream, and the module has nothing to say about anything else.
-	if (!sf_enabled || w == 100 || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !sf_enabled || w == 100 || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 
@@ -2208,7 +2214,7 @@ void soundfield_process(short *frames, int frame_count, int channels) {
 
 void soundfield_process_s32(int32_t *frames, int frame_count, int channels) {
 	int w = sf_width;
-	if (!sf_enabled || w == 100 || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !sf_enabled || w == 100 || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 
@@ -2349,7 +2355,7 @@ static inline int32_t cf_step(cf_channel_t *c, int32_t sample) {
 }
 
 void crossfeed_process(short *frames, int frame_count, int channels, int sample_rate) {
-	if (!cf_enabled || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !cf_enabled || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 	crossfeed_prepare(sample_rate);
@@ -2385,7 +2391,7 @@ void crossfeed_process(short *frames, int frame_count, int channels, int sample_
 }
 
 void crossfeed_process_s32(int32_t *frames, int frame_count, int channels, int sample_rate) {
-	if (!cf_enabled || channels != 2 || frame_count <= 0 || !frames) {
+	if (effects_bypass || !cf_enabled || channels != 2 || frame_count <= 0 || !frames) {
 		return;
 	}
 	crossfeed_prepare(sample_rate);

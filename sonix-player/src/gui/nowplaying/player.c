@@ -50,6 +50,7 @@
 #include "src/system/playback/audiobook.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/remote/airplay.h"
+#include "src/system/remote/castplay.h"
 #include "src/system/remote/dlna.h"
 #include "src/system/bluetooth/btreceiver.h"
 #include "src/system/core/config.h"
@@ -900,9 +901,14 @@ static double current_chapter_end(double position) {
 	return start;
 }
 
+// Playing, here or on the renderer of an album cast.
+static bool music_is_playing(void) {
+	return castplay_active() ? castplay_state(NULL, NULL) == CASTPLAY_PLAYING : audio_get_status() == AUDIO_STATUS_PLAYING;
+}
+
 static void pause_book_at(double seconds) {
 	device_state_seek(seconds);
-	if (audio_get_status() == AUDIO_STATUS_PLAYING) {
+	if (music_is_playing()) {
 		audiobook_suppress_rewind_once();
 		device_state_toggle_play_pause();
 	}
@@ -2369,7 +2375,7 @@ static void lyrics_follow(double seconds) {
 		return;
 	}
 	if (lyrics_user_until &&
-		((int32_t)(lv_tick_get() - lyrics_user_until) < 0 || audio_get_status() != AUDIO_STATUS_PLAYING)) {
+		((int32_t)(lv_tick_get() - lyrics_user_until) < 0 || !music_is_playing())) {
 		return;
 	}
 	lyrics_user_until = 0;
@@ -6526,6 +6532,44 @@ static void track_end_async(void *user) {
 	}
 }
 
+static void update_progress(void);
+
+// What an album cast has to say (castplay.h), on the interface's thread.
+static void cast_event_async(void *user) {
+	(void)user;
+	char text[192];
+	castplay_event_t event;
+	while ((event = castplay_take_event()) != CASTPLAY_EVENT_NONE) {
+		switch (event) {
+		case CASTPLAY_EVENT_STARTED:
+			snprintf(text, sizeof(text), tr("cast_playing_on"), castplay_name());
+			gui_notify_popup(text);
+			break;
+		case CASTPLAY_EVENT_FINISHED:
+			handle_track_finished();
+			castplay_settle();
+			break;
+		case CASTPLAY_EVENT_WANT_NEXT:
+			device_state_cast_offer_next();
+			break;
+		case CASTPLAY_EVENT_VOLUME:
+			topbar_refresh_volume(device_state_get_volume_percent());
+			break;
+		case CASTPLAY_EVENT_ENDED:
+			device_state_cast_ended();
+			topbar_refresh_volume(device_state_get_volume_percent());
+			if (castplay_message()[0]) {
+				snprintf(text, sizeof(text), tr(castplay_message()), castplay_name());
+				gui_notify_popup(text);
+			}
+			update_progress();
+			break;
+		case CASTPLAY_EVENT_NONE:
+			break;
+		}
+	}
+}
+
 static void xfade_handoff_async(void *user) {
 	(void)user;
 	if (device_state_take_crossfade_handoff()) {
@@ -6534,6 +6578,7 @@ static void xfade_handoff_async(void *user) {
 }
 
 // Playback thread.
+static void cast_event_hook(void) { gui_post(cast_event_async, NULL); }
 static void track_end_hook(void) { gui_post(track_end_async, NULL); }
 static void xfade_handoff_hook_cb(void) { gui_post(xfade_handoff_async, NULL); }
 
@@ -6551,6 +6596,12 @@ static void update_progress(void) {
 	}
 
 	device_state_sync_crossfade();
+
+	// Something started playing here while an album was being cast: a station, a
+	// phone, a stream. This player has been asked for, so the cast is over.
+	if (castplay_active() && (radio_is_active() || audio_get_status() == AUDIO_STATUS_PLAYING)) {
+		castplay_stop();
+	}
 
 	device_state_t state;
 	device_state_get(&state);
@@ -7515,7 +7566,12 @@ static void sleep_timer_cb(lv_timer_t *timer) {
 	for (int i = 0; i < SLEEPTIMER_COUNT; i++) {
 		expired = sleeptimer_expired((sleeptimer_kind_t)i) || expired;
 	}
-	if (!expired || audio_get_status() != AUDIO_STATUS_PLAYING) {
+	if (!expired || !music_is_playing()) {
+		return;
+	}
+	if (castplay_active() && !audiobook_is_playing()) {
+		castplay_toggle();
+		apply_playback_status(AUDIO_STATUS_PAUSED);
 		return;
 	}
 
@@ -7527,7 +7583,8 @@ static void sleep_timer_cb(lv_timer_t *timer) {
 		device_state_t state;
 		device_state_get(&state);
 		audiobook_suppress_rewind_once();
-		audio_pause();
+		if (!castplay_active()) audio_pause();
+		else castplay_toggle();
 		apply_playback_status(AUDIO_STATUS_PAUSED);
 		audiobook_note_position(state.progress_current_secs, 0, true);
 		return;
@@ -9099,6 +9156,7 @@ void player_init(gui_config_t *cfg) {
 	cover_poll_timer = NULL;
 	progress_slider_timer = lv_timer_create(progress_slider_timer_cb, POLL_PERIOD_IDLE_MS, NULL);
 	audio_set_completion_hook(track_end_hook);
+	castplay_set_event_hook(cast_event_hook);
 	audio_set_crossfade_handoff_hook(xfade_handoff_hook_cb);
 	// Slowed in standby, never stopped: this timer does more than paint --
 	// update_progress() calls device_state_take_completion(), the engine that

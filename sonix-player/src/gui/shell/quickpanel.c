@@ -49,6 +49,7 @@
 #include "src/system/addons/addons.h"
 #include "src/system/library/library.h"
 #include "src/system/audio/eq.h"
+#include "src/system/audio/dacmode.h"
 #include "src/system/audio/replaygain.h"
 #include "src/system/device/led.h"
 #include "src/system/device/system.h"
@@ -1028,7 +1029,7 @@ static void level_icon_refresh_one(lv_obj_t *icon_obj, lv_obj_t *slider, quickpa
 	const lv_image_dsc_t *icon = &icon_sun;
 	lv_color_t fill = theme()->accent;
 	if (target == QP_LEVEL_VOLUME) {
-		int percent = get_volume_percent();
+		int percent = device_state_get_volume_percent();
 		icon = percent <= 0 ? &icon_volume_mute :
 			percent < VOLUME_WARN_PERCENT ? &icon_volume_low : &icon_volume_high;
 		if (percent > VOLUME_WARN_PERCENT) fill = VOLUME_WARN_COLOR;
@@ -1060,7 +1061,7 @@ static void level_sync_one(lv_obj_t *slider, quickpanel_level_target_t target) {
 	if (target == QP_LEVEL_VOLUME) {
 		lv_slider_set_range(slider, 0, 100);
 		if (!lv_obj_has_state(slider, LV_STATE_PRESSED))
-			lv_slider_set_value(slider, get_volume_percent(), LV_ANIM_OFF);
+			lv_slider_set_value(slider, device_state_get_volume_percent(), LV_ANIM_OFF);
 	} else if (target == QP_LEVEL_SOUNDFIELD) {
 		// The full page works in hundredths with a 0.05 step; the rail has
 		// one notch per step, so 0..40 covers mono through twice natural.
@@ -1102,7 +1103,7 @@ static void level_sync(void) {
 static void level_follow_one(lv_obj_t *slider, quickpanel_level_target_t target) {
 	if (!slider || lv_obj_has_state(slider, LV_STATE_PRESSED)) return;
 	if (target == QP_LEVEL_VOLUME) {
-		int percent = get_volume_percent();
+		int percent = device_state_get_volume_percent();
 		if (lv_slider_get_value(slider) != percent) {
 			lv_slider_set_value(slider, percent, LV_ANIM_OFF);
 			level_icon_refresh();
@@ -1543,8 +1544,8 @@ static void level_changed_cb(lv_event_t *e) {
 	lv_obj_t *slider = lv_event_get_target(e);
 	quickpanel_level_target_t target = level_target_for_slider(slider);
 	if (target == QP_LEVEL_VOLUME) {
-		set_volume_percent((int)lv_slider_get_value(slider));
-		int percent = get_volume_percent();
+		device_state_slide_volume_percent((int)lv_slider_get_value(slider));
+		int percent = device_state_get_volume_percent();
 		if (lv_slider_get_value(slider) != percent) lv_slider_set_value(slider, percent, LV_ANIM_OFF);
 		level_icon_refresh();
 		topbar_refresh_volume(percent);
@@ -2638,20 +2639,22 @@ static bool airplane_active(void);
 // Repaints every round control from the state it switches, so the panel shows
 // the truth even when the setting was changed somewhere else.
 static void refresh_audio_buttons(void) {
-	circle_button_set_on(eq_btn, eq_get_enabled());
-	circle_button_set_on(mseb_btn, mseb_get_enabled());
+	// Passed over while a line-out DAC has the sound, whatever is switched on.
+	const bool fx = !dacmode_engaged();
+	circle_button_set_on(eq_btn, fx && eq_get_enabled());
+	circle_button_set_on(mseb_btn, fx && mseb_get_enabled());
 	circle_button_set_on(wifi_btn, wifi_get_enabled());
 	circle_button_set_on(bt_btn, bluetooth_get_enabled());
-	circle_button_set_on(fade_btn, musicsettings_fade_enabled());
+	circle_button_set_on(fade_btn, fx && musicsettings_fade_enabled());
 	circle_button_set_on(airplay_btn, airplay_get_enabled());
 	circle_button_set_on(sonixlink_btn, sonixlink_get_enabled());
 	circle_button_set_on(dlna_btn, dlna_get_enabled());
-	circle_button_set_on(peq_btn, peq_get_enabled());
-	circle_button_set_on(peq_profile_btn, peq_get_enabled());
+	circle_button_set_on(peq_btn, fx && peq_get_enabled());
+	circle_button_set_on(peq_profile_btn, fx && peq_get_enabled());
 	if (peq_profile_btn) {
 		lv_obj_t *number = lv_obj_get_child(peq_profile_btn, 1);
 		lv_label_set_text_fmt(number, "%d", peq_get_profile());
-		lv_obj_set_style_text_color(number, peq_get_enabled() ? theme_on_accent() : theme()->text_primary, 0);
+		lv_obj_set_style_text_color(number, fx && peq_get_enabled() ? theme_on_accent() : theme()->text_primary, 0);
 	}
 	circle_button_set_on(sleep_music_btn, sleep_timer_armed(SLEEPTIMER_MUSIC));
 	circle_button_set_on(sleep_audiobook_btn, sleep_timer_armed(SLEEPTIMER_AUDIOBOOK));
@@ -2681,10 +2684,10 @@ static void refresh_audio_buttons(void) {
 
 	// The second page.
 	circle_button_set_on(airplane_btn, airplane_active());
-	circle_button_set_on(crossfeed_btn, crossfeed_get_enabled());
-	circle_button_set_on(soundfield_btn, soundfield_get_enabled());
-	circle_button_set_on(replaygain_btn, replaygain_mode() != REPLAYGAIN_OFF);
-	circle_button_set_on(mono_btn, mono_get_enabled());
+	circle_button_set_on(crossfeed_btn, fx && crossfeed_get_enabled());
+	circle_button_set_on(soundfield_btn, fx && soundfield_get_enabled());
+	circle_button_set_on(replaygain_btn, fx && replaygain_mode() != REPLAYGAIN_OFF);
+	circle_button_set_on(mono_btn, fx && mono_get_enabled());
 	circle_button_set_on(keylock_btn, config_get_bool("power", "lock_keys_screen_off", false));
 	circle_button_set_on(led_btn, config_get_bool("power", "led_on", true) &&
 									 !config_get_bool("power", "led_stealth", false));
@@ -2714,7 +2717,7 @@ static void toggled(void) {
 // sound by up to a second.
 static void lineout_applied(void) {
 	refresh_audio_buttons();
-	topbar_refresh_volume(get_volume_percent());
+	topbar_refresh_volume(device_state_get_volume_percent());
 }
 
 static void lineout_confirmed(void *user) {
@@ -2922,11 +2925,24 @@ static void airplay_clicked_cb(lv_event_t *e) {
 	toggled();
 }
 
+// A sound effect's switch has nothing to do while a line-out DAC is connected:
+// a tap says so instead of changing a setting nobody would hear.
+static bool effect_blocked(void) {
+	if (!dacmode_engaged()) {
+		return false;
+	}
+	gui_notify_popup("usb_line_effects_off");
+	return true;
+}
+
 static void mseb_clicked_cb(lv_event_t *e) {
 	(void)e;
 	if (long_press_consumed) {
 		long_press_consumed = false;
 		return; // the long press that opened the page must not also toggle
+	}
+	if (effect_blocked()) {
+		return;
 	}
 	musicsettings_set_mseb_enabled(!mseb_get_enabled());
 	toggled();
@@ -2938,6 +2954,9 @@ static void eq_clicked_cb(lv_event_t *e) {
 		long_press_consumed = false;
 		return;
 	}
+	if (effect_blocked()) {
+		return;
+	}
 	musicsettings_set_eq_enabled(!eq_get_enabled());
 	toggled();
 }
@@ -2946,6 +2965,9 @@ static void fade_clicked_cb(lv_event_t *e) {
 	(void)e;
 	if (long_press_consumed) {
 		long_press_consumed = false;
+		return;
+	}
+	if (effect_blocked()) {
 		return;
 	}
 	musicsettings_set_fade_enabled(!musicsettings_fade_enabled());
@@ -3118,6 +3140,9 @@ static void peq_clicked_cb(lv_event_t *e) {
 		long_press_consumed = false;
 		return;
 	}
+	if (effect_blocked()) {
+		return;
+	}
 	peq_set_enabled(!peq_get_enabled());
 	toggled();
 }
@@ -3129,6 +3154,9 @@ static void peq_profile_clicked_cb(lv_event_t *e) {
 	(void)e;
 	if (long_press_consumed) {
 		long_press_consumed = false;
+		return;
+	}
+	if (effect_blocked()) {
 		return;
 	}
 	int profile = peq_next_profile();
@@ -3259,6 +3287,9 @@ static void crossfeed_clicked_cb(lv_event_t *e) {
 		long_press_consumed = false;
 		return;
 	}
+	if (effect_blocked()) {
+		return;
+	}
 	crossfeed_set_enabled(!crossfeed_get_enabled());
 	toggled();
 }
@@ -3269,6 +3300,9 @@ static void soundfield_clicked_cb(lv_event_t *e) {
 		long_press_consumed = false;
 		return;
 	}
+	if (effect_blocked()) {
+		return;
+	}
 	soundfield_set_enabled(!soundfield_get_enabled());
 	toggled();
 }
@@ -3277,6 +3311,9 @@ static void mono_clicked_cb(lv_event_t *e) {
 	(void)e;
 	if (long_press_consumed) {
 		long_press_consumed = false;
+		return;
+	}
+	if (effect_blocked()) {
 		return;
 	}
 	mono_set_enabled(!mono_get_enabled());
@@ -3291,6 +3328,9 @@ static void replaygain_clicked_cb(lv_event_t *e) {
 	(void)e;
 	if (long_press_consumed) {
 		long_press_consumed = false;
+		return;
+	}
+	if (effect_blocked()) {
 		return;
 	}
 	if (replaygain_mode() != REPLAYGAIN_OFF) {

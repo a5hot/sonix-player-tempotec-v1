@@ -163,6 +163,9 @@ bool alsa_board_is_cs43131(void) {
 static bool lineout_on;
 static int lineout_saved_percent = -1;
 static int lineout_jack; // the jack the mode was switched on for
+// Switched on for a DAC on the USB-C port instead: no jack, no analogue route
+// and no line-out flag. Only the level is held.
+static bool lineout_usb;
 static int current_balance_lineout = -1; // last value written to "Balance Lineout En"
 // The value the driver last refused for "Balance Lineout En", or -1. A refused
 // write leaves current_balance_lineout where it was, so without this record the
@@ -359,7 +362,7 @@ int detect_output(void) {
 	// Line out rides the jack that is plugged in: the balanced hole keeps route
 	// 3 and is told apart by the flag, the 3.5 mm one moves from 2 to 1. With
 	// nothing plugged in the 3.5 mm route is the default here as well.
-	if (lineout_on) {
+	if (lineout_on && !lineout_usb) {
 		return jack == JACK_BALANCED ? 3 : 1;
 	}
 
@@ -376,7 +379,7 @@ int output_reinit_partner(int route) { return route == 3 ? 2 : 3; }
 
 // True when the balanced line out is what the route should be carrying: the
 // flag the machine driver reads while applying route 3.
-static bool want_balance_lineout(void) { return lineout_on && detect_output() == 3; }
+static bool want_balance_lineout(void) { return lineout_on && !lineout_usb && detect_output() == 3; }
 
 // What the output configuration is, as one number: the route and the balanced
 // line-out flag together. The playback loop watches this rather than the route
@@ -605,7 +608,11 @@ static long dac_mute_settle_ms(void) {
 // the hardware in the right state.
 static void write_dac_attenuation(void) {
 	pthread_mutex_lock(&dac_volume_lock);
-	long attenuation = with_dsd_gain(percent_to_raw(current_percent));
+	// A USB line out is full level on the port alone. The jacks stay where the
+	// user left them, so headphones in the socket meet that level and not 100
+	// if the DAC's cable comes out.
+	int percent = lineout_on && lineout_usb && lineout_saved_percent >= 0 ? lineout_saved_percent : current_percent;
+	long attenuation = with_dsd_gain(percent_to_raw(percent));
 	current_volume = (suspend_muted || poweroff_muted || track_muted) ? 255 : attenuation;
 	alsa_set_control("Right Playback Volume", current_volume);
 	alsa_set_control("Left Playback Volume", current_volume);
@@ -891,7 +898,7 @@ void auto_set_output(void) {
 	// Read once: the jack can be pulled between two reads, and the route and
 	// the flag have to be decided from the same picture of the world.
 	int output = detect_output();
-	int flag = (lineout_on && output == 3) ? 1 : 0;
+	int flag = (lineout_on && !lineout_usb && output == 3) ? 1 : 0;
 	// A value the driver has refused is not pending: asking again is the same
 	// refusal, and it is what used to mute the DAC at every track start. It is
 	// asked again only once the wanted value changes (line out on or off).
@@ -1312,6 +1319,15 @@ void lineout_set(bool on) {
 			return;
 		}
 
+		if (usbaudio_active()) {
+			lineout_saved_percent = current_percent;
+			lineout_usb = true;
+			lineout_on = true;
+			apply_volume_hw(LINEOUT_VOLUME_INDEX);
+			fprintf(stderr, "alsa: line out on (USB, index %d)\n", LINEOUT_VOLUME_INDEX);
+			return;
+		}
+
 		// Some V1 firmware does not change /sys/class/switch/headset/state
 		// when the 3.5 mm plug is inserted (observed as 1 both in and out).
 		// Treat an undetected V1 jack as the analogue 3.5 mm route so explicit
@@ -1346,6 +1362,7 @@ void lineout_set(bool on) {
 	int back = lineout_saved_percent >= 0 ? lineout_saved_percent : current_percent;
 	lineout_saved_percent = -1;
 	lineout_on = false;
+	lineout_usb = false;
 	apply_volume_hw(back);
 	lineout_apply_route();
 	fprintf(stderr, "alsa: line out off (back to %d%%)\n", back);
@@ -1358,6 +1375,13 @@ void lineout_set(bool on) {
 // which is already reading the jack once a second.
 void lineout_check_jack(void) {
 	if (!lineout_on) {
+		return;
+	}
+	if (lineout_usb) {
+		// The jacks have no say; the DAC leaving the port ends it.
+		if (!usbaudio_active()) {
+			lineout_set(false);
+		}
 		return;
 	}
 	int jack = headphone_jack_state();
