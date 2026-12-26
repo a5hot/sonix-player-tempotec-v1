@@ -30,11 +30,14 @@
 #include "src/system/core/lang.h"
 #include "src/system/core/utils.h"
 #include "src/system/device/system.h"
+#include "src/system/library/library.h"
 #include "src/system/net/tls.h"
+#include "src/system/net/wifi.h"
 #include "src/system/playback/device_state.h"
 #include "src/system/playback/playlist.h"
 #include "src/system/streaming/jellyfin.h"
 #include "src/system/streaming/jellyfincache.h"
+#include "src/system/streaming/jellyfinkeep.h"
 #include "src/system/streaming/streamkeep.h"
 #include "src/system/streaming/streamturn.h"
 
@@ -77,6 +80,7 @@ static lv_obj_t *cache_value;
 static lv_obj_t *remember_switch;
 static lv_obj_t *self_signed_switch;
 static lv_obj_t *report_switch;
+static lv_obj_t *keep_switch;
 static lv_obj_t *quality_pills[JF_QUALITY_COUNT];
 static lv_obj_t *cache_limit_pills[JF_CACHE_PRESET_COUNT];
 
@@ -225,6 +229,7 @@ static bool popover_item_is_saved;
 static void refresh_settings_ui(void);
 static void refresh_home_server_tile(void);
 static void rebuild_list_ui(void);
+static void update_list_corner_button(void);
 static void start_browse(const jf_job_t *view, bool push_history);
 static void open_saved_view(bool push_history);
 static void stop_quick_connect(void);
@@ -615,7 +620,9 @@ static void *dl_worker_thread(void *arg) {
 
 		char cached[512];
 		char err[160] = "";
+		jellyfinkeep_take_turn();
 		if (!jellyfincache_get(&job->tracks[i], true, cached, sizeof(cached), err, sizeof(err))) {
+			jellyfinkeep_end_turn();
 			failed++;
 			if (err[0])
 				snprintf(last_err, sizeof(last_err), "%s", err);
@@ -627,6 +634,7 @@ static void *dl_worker_thread(void *arg) {
 			usleep(50 * 1000);
 
 		if (!streamkeep_keep(cached, false)) {
+			jellyfinkeep_end_turn();
 			failed++;
 			char kerr[160] = "";
 			if (streamkeep_last_error(kerr, sizeof(kerr)) && kerr[0])
@@ -643,6 +651,7 @@ static void *dl_worker_thread(void *arg) {
 		} else {
 			saved++;
 		}
+		jellyfinkeep_end_turn();
 
 		pthread_mutex_lock(&dl_lock);
 		dl_done_count = saved;
@@ -734,9 +743,121 @@ static void start_offline_save(const jellyfin_entry_t *tracks, int count) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Lists kept on the card (jellyfinkeep.h), topped up in the background
+// ---------------------------------------------------------------------------
+
+// After the network comes up: the first minute belongs to whoever turned it on.
+#define KEEP_AFTER_WIFI_MS (15 * 1000)
+#define KEEP_AGAIN_MS (6 * 60 * 60 * 1000)
+#define KEEP_RETRY_MS (30 * 60 * 1000)
+
+static bool keep_running; // dl_lock
+static uint32_t keep_due_ms; // when to run next, once `keep_scheduled`
+static bool keep_scheduled;
+static bool keep_said_full;
+
+static bool on_wifi(void) {
+	wifi_status_t wifi;
+	wifi_get_status(&wifi);
+	return wifi.state == WIFI_STATE_CONNECTED && wifi.ip[0];
+}
+
+static void keep_schedule(uint32_t after_ms) {
+	keep_due_ms = lv_tick_get() + after_ms;
+	keep_scheduled = true;
+}
+
+// Asked before every track. A track somebody is waiting to hear goes first.
+static bool keep_go_on(void) {
+	while (waiting_for_track && jellyfinkeep_get_enabled()) usleep(300 * 1000);
+	return jellyfinkeep_get_enabled() && on_wifi() && jellyfin_logged_in();
+}
+
+static void keep_done_ui(void *arg) {
+	jellyfinkeep_result_t *r = arg;
+	keep_schedule(r->failed || r->unreachable || r->stopped ? KEEP_RETRY_MS : KEEP_AGAIN_MS);
+	if (r->saved > 0) {
+		char msg[160];
+		snprintf(msg, sizeof(msg), tr_or_raw("jellyfin_keep_added"), r->saved);
+		toast_success(msg);
+		library_card_returned(storage_sd_root()); // they belong in the library too
+	}
+	if (r->card_full && !keep_said_full) toast_plain("jellyfin_keep_full");
+	keep_said_full = r->card_full;
+	free(r);
+}
+
+static void *keep_worker_thread(void *arg) {
+	thread_be_background("jf-keep");
+	jellyfinkeep_run(keep_go_on, arg);
+	pthread_mutex_lock(&dl_lock);
+	keep_running = false;
+	pthread_mutex_unlock(&dl_lock);
+	if (!gui_post(keep_done_ui, arg)) free(arg);
+	return NULL;
+}
+
+// Once a second.
+static void keep_tick(void) {
+	static bool was_online;
+	bool online = jellyfinkeep_get_enabled() && jellyfinkeep_count() > 0 && on_wifi();
+	// Whatever was planned for later comes forward; a list just chosen is sooner.
+	if (online && !was_online && (!keep_scheduled || (int32_t)(keep_due_ms - lv_tick_get()) > KEEP_AFTER_WIFI_MS)) {
+		keep_schedule(KEEP_AFTER_WIFI_MS);
+	}
+	was_online = online;
+	if (!online || !keep_scheduled || (int32_t)(lv_tick_get() - keep_due_ms) < 0) return;
+	if (!jellyfin_logged_in() || waiting_for_track || library_scan_running() || !storage_sd_writable()) return;
+
+	pthread_mutex_lock(&dl_lock);
+	bool start = !keep_running;
+	if (start) keep_running = true;
+	pthread_mutex_unlock(&dl_lock);
+	if (!start) return;
+	keep_scheduled = false; // keep_done_ui() says when it is due again
+
+	jellyfinkeep_result_t *result = calloc(1, sizeof(*result));
+	pthread_attr_t attr;
+	pthread_t tid;
+	pthread_attr_init(&attr);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	pthread_attr_setstacksize(&attr, JF_WORKER_STACK);
+	if (!result || pthread_create(&tid, &attr, keep_worker_thread, result) != 0) {
+		free(result);
+		pthread_mutex_lock(&dl_lock);
+		keep_running = false;
+		pthread_mutex_unlock(&dl_lock);
+		keep_schedule(KEEP_RETRY_MS);
+	}
+	pthread_attr_destroy(&attr);
+}
+
+// The list a view shows, as jellyfinkeep.h names it; NULL for one that cannot
+// be kept, or with the option off.
+static const char *keep_id_of_view(void) {
+	if (!jellyfinkeep_get_enabled() || current_view.is_saved_view || current_view.is_library_picker) return NULL;
+	if (current_view.browse == JELLYFIN_BROWSE_FAVORITES) return JELLYFINKEEP_FAVORITES;
+	if (current_view.browse == JELLYFIN_BROWSE_PLAYLIST_ITEMS && current_view.id_or_query[0]) return current_view.id_or_query;
+	return NULL;
+}
+
+static void keep_switch_list(const char *id, const char *title) {
+	const char *sd = storage_sd_root();
+	bool keep = !jellyfinkeep_has(id);
+	if (keep && (!sd || !sd[0])) {
+		toast_error("jellyfin_no_card");
+	} else if (!jellyfinkeep_choose(id, title, keep)) {
+		toast_error("jellyfin_keep_too_many");
+	} else {
+		toast_plain(keep ? "jellyfin_keep_chosen" : "jellyfin_keep_dropped");
+		if (keep) keep_schedule(2000);
+	}
+}
+
 bool jellyfinpage_download_busy(void) {
 	pthread_mutex_lock(&dl_lock);
-	bool busy = dl_running;
+	bool busy = dl_running || keep_running;
 	pthread_mutex_unlock(&dl_lock);
 	return busy;
 }
@@ -1139,6 +1260,15 @@ static void popover_delete_saved_cb(void *user) {
 				 delete_saved_confirmed, (void *)(intptr_t)popover_item_index);
 }
 
+static void popover_keep_cb(void *user) {
+	(void)user;
+	if (popover_item_is_saved || popover_item_index < 0 || popover_item_index >= shown_count || !shown_entries) return;
+	const jellyfin_entry_t *e = &shown_entries[popover_item_index];
+	if (e->kind != JELLYFIN_ITEM_PLAYLIST) return;
+	keep_switch_list(e->id, e->title);
+	rebuild_list_ui(); // the row carries the mark
+}
+
 static void list_entry_long_press_cb(lv_event_t *e) {
 	if (drag_active())
 		return;
@@ -1160,6 +1290,15 @@ static void list_entry_long_press_cb(lv_event_t *e) {
 
 	if (current_view.is_library_picker || idx < 0 || idx >= shown_count || !shown_entries)
 		return;
+	if (shown_entries[idx].kind == JELLYFIN_ITEM_PLAYLIST && jellyfinkeep_get_enabled()) {
+		popover_item_index = idx;
+		popover_item_is_saved = false;
+		popover_item_t item = {.label = jellyfinkeep_has(shown_entries[idx].id) ? "jellyfin_keep_off" : "jellyfin_keep_on",
+							   .action = popover_keep_cb};
+		popover_show(row, &item, 1);
+		lv_indev_wait_release(lv_indev_active()); // or letting go would open the list
+		return;
+	}
 	if (shown_entries[idx].kind != JELLYFIN_ITEM_TRACK)
 		return;
 
@@ -1270,6 +1409,14 @@ static void list_corner_action_cb(lv_event_t *e) {
 			snprintf(toggled.title, sizeof(toggled.title), "%s", tr_or_raw("jellyfin_albums"));
 		}
 		start_browse(&toggled, false);
+		return;
+	}
+
+	// With lists kept on the card, the button speaks for the whole list.
+	const char *keep_id = keep_id_of_view();
+	if (keep_id) {
+		keep_switch_list(keep_id, current_view.title);
+		update_list_corner_button();
 		return;
 	}
 
@@ -1414,7 +1561,8 @@ static void update_list_corner_button(void) {
 		lv_obj_set_hidden(list_corner_btn, false);
 		settingsrow_title_corner_slots(list_title, page_cfg, 1);
 	} else if (has_tracks) {
-		lv_image_set_src(list_corner_icon, &icon_download);
+		const char *keep_id = keep_id_of_view();
+		lv_image_set_src(list_corner_icon, keep_id && jellyfinkeep_has(keep_id) ? &icon_check : &icon_download);
 		settingsrow_scale_corner_icon(list_corner_icon, page_cfg);
 		lv_obj_set_hidden(list_corner_btn, false);
 		settingsrow_title_corner_slots(list_title, page_cfg, 1);
@@ -1520,6 +1668,10 @@ static void rebuild_list_ui(void) {
 			tone = THEME_SEMANTIC_PURPLE;
 			if (item->child_count > 0)
 				snprintf(sub, sizeof(sub), "%d", item->child_count);
+			if (jellyfinkeep_get_enabled() && jellyfinkeep_has(item->id)) {
+				size_t used = strlen(sub);
+				snprintf(sub + used, sizeof(sub) - used, "%s%s", used ? " · " : "", tr_or_raw("jellyfin_keep_mark"));
+			}
 			break;
 		case JELLYFIN_ITEM_GENRE:
 			ic = &icon_genre;
@@ -1542,7 +1694,8 @@ static void rebuild_list_ui(void) {
 		}
 
 		make_list_row(item->title, sub[0] ? sub : NULL, ic, tone, chev, list_entry_click_cb,
-					  (item->kind == JELLYFIN_ITEM_TRACK) ? list_entry_long_press_cb : NULL,
+					  (item->kind == JELLYFIN_ITEM_TRACK || item->kind == JELLYFIN_ITEM_PLAYLIST) ? list_entry_long_press_cb
+																								: NULL,
 					  (void *)(intptr_t)i);
 	}
 
@@ -1921,6 +2074,11 @@ static void report_switch_cb(lv_event_t *e) {
 	jellyfin_set_report_playback(lv_obj_has_state(sw, LV_STATE_CHECKED));
 }
 
+static void keep_switch_cb(lv_event_t *e) {
+	(void)e;
+	jellyfinkeep_set_enabled(lv_obj_has_state(keep_switch, LV_STATE_CHECKED));
+}
+
 static void connect_save_cb(lv_event_t *e) {
 	(void)e;
 	if (drag_active())
@@ -2042,6 +2200,7 @@ static void forget_confirmed(void *user) {
 	if (jellyfincache_owns(active))
 		device_state_stop();
 	jellyfincache_protect(NULL);
+	jellyfinkeep_forget();
 
 	jf_job_t job;
 	memset(&job, 0, sizeof(job));
@@ -2128,6 +2287,13 @@ static void refresh_settings_ui(void) {
 			lv_obj_add_state(report_switch, LV_STATE_CHECKED);
 		else
 			lv_obj_clear_state(report_switch, LV_STATE_CHECKED);
+	}
+
+	if (keep_switch) {
+		if (jellyfinkeep_get_enabled())
+			lv_obj_add_state(keep_switch, LV_STATE_CHECKED);
+		else
+			lv_obj_clear_state(keep_switch, LV_STATE_CHECKED);
 	}
 
 	jellyfin_quality_t q = jellyfin_get_quality();
@@ -2388,6 +2554,7 @@ static void watch_timer_cb(lv_timer_t *t) {
 		refresh_track_loading_ui();
 
 	watch_playback_reporting();
+	keep_tick();
 
 	// Lookahead prefetch next Jellyfin track once playback passes 80%.
 	if (audio_get_status() == AUDIO_STATUS_PLAYING && !waiting_for_track) {
@@ -2586,6 +2753,15 @@ static void build_settings_screen(gui_config_t *cfg) {
 	cache_limit_pills[5] = settingsrow_pill(c_pills, "jellyfin_cache_unlimited", 0, cache_limit_pill_cb);
 
 	add_stacked_value_row(list, "jellyfin_clear_cache", &cache_value, clear_cache_cb);
+
+	settingsrow_toggle(list, "jellyfin_keep", &keep_switch, keep_switch_cb);
+	lv_obj_t *keep_note = lv_label_create(list);
+	lv_label_set_text(keep_note, tr_or_raw("jellyfin_keep_note"));
+	lv_obj_set_width(keep_note, lv_pct(100));
+	lv_label_set_long_mode(keep_note, LV_LABEL_LONG_WRAP);
+	lv_obj_set_style_text_font(keep_note, compact ? &font_ui_14 : &font_ui_18, 0);
+	lv_obj_add_style(keep_note, &theme_style_text_dim, 0);
+
 	settingsrow_toggle(list, "jellyfin_report_playback", &report_switch, report_switch_cb);
 	settingsrow_action(list, "jellyfin_test_connection", test_connection_cb, NULL);
 	settingsrow_action(list, "jellyfin_forget_server", forget_server_cb, NULL);

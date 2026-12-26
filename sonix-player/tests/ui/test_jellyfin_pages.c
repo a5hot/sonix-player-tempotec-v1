@@ -43,6 +43,9 @@
 #include "src/system/streaming/jellyfin.h"
 #include "src/system/streaming/jellyfincache.h"
 #include "src/system/streaming/streamkeep.h"
+#include "src/system/streaming/jellyfinkeep.h"
+#include "src/system/library/library.h"
+#include "src/system/net/wifi.h"
 #include "src/system/streaming/streamturn.h"
 
 /* ---- fonts -------------------------------------------------------------- */
@@ -256,6 +259,30 @@ bool streamkeep_keep(const char *path, bool notify_result) {
 	return true;
 }
 bool streamkeep_busy(void) { return false; }
+
+/* Lists kept on the card have a test of their own (test_jellyfinkeep.c). */
+bool stub_keep_enabled, stub_keep_chosen;
+bool jellyfinkeep_get_enabled(void) { return stub_keep_enabled; }
+void jellyfinkeep_set_enabled(bool on) { stub_keep_enabled = on; }
+bool jellyfinkeep_has(const char *id) { return id && stub_keep_chosen; }
+int jellyfinkeep_count(void) { return stub_keep_chosen; }
+bool jellyfinkeep_choose(const char *id, const char *title, bool keep) {
+	(void)id;
+	(void)title;
+	stub_keep_chosen = keep;
+	return true;
+}
+void jellyfinkeep_forget(void) { stub_keep_chosen = false; }
+void jellyfinkeep_run(bool (*go_on)(void), jellyfinkeep_result_t *out) {
+	(void)go_on;
+	memset(out, 0, sizeof(*out));
+}
+void jellyfinkeep_take_turn(void) {}
+void jellyfinkeep_end_turn(void) {}
+void wifi_get_status(wifi_status_t *out) { memset(out, 0, sizeof(*out)); }
+bool library_card_returned(const char *root) { (void)root; return false; }
+bool library_scan_running(void) { return false; }
+bool storage_sd_writable(void) { return true; }
 bool streamkeep_last_error(char *out, size_t out_size) {
 	if (out && out_size)
 		out[0] = '\0';

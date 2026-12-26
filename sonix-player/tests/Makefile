@@ -2145,6 +2145,15 @@ JELLYFIN_CORE = $(ROOT)/src/system/streaming/jellyfin.c \
 jellyfin: $(BUILD)/test_jellyfin
 	$(BUILD)/test_jellyfin
 
+.PHONY: jellyfinkeep
+jellyfinkeep: $(BUILD)/test_jellyfinkeep
+	$(BUILD)/test_jellyfinkeep
+
+$(BUILD)/test_jellyfinkeep: test_jellyfinkeep.c $(ROOT)/src/system/streaming/jellyfinkeep.c \
+                            $(ROOT)/src/system/streaming/jellyfinkeep.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error=format-truncation -o $@ $(filter %.c,$^) $(LDFLAGS) -lpthread
+
 $(BUILD)/test_jellyfin: test_jellyfin.c $(JELLYFIN_CORE) $(SOUNDCLOUD_DECODE)
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DHOST_BUILD -Wno-error=format-truncation -o $@ test_jellyfin.c $(JELLYFIN_CORE) \

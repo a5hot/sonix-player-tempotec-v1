@@ -110,6 +110,17 @@ bool usbhostmode_release(bool restore) {
 	return true;
 }
 bool usbhostmode_wanted(void) { return false; }
+
+/* The line out for a DAC has a test of its own (test_dacmode.c). */
+static bool usb_line_on;
+bool dacmode_get_enabled(void) { return usb_line_on; }
+bool dacmode_set_enabled(bool on) {
+	usb_line_on = on;
+	return true;
+}
+void dacmode_name(char *out, size_t out_size) { snprintf(out, out_size, "%s", usb_line_on ? "Mojo 2" : ""); }
+int get_volume_percent(void) { return 40; }
+void topbar_refresh_volume(int percent) { (void)percent; }
 bool usbhostmode_active(void) { return false; }
 bool usbhostmode_retrying(void) { return false; }
 const char *usbhostmode_status_key(void) { return ""; }

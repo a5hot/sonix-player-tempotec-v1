@@ -37,6 +37,7 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool running;
 static char last_error_text[192];
+static char last_path[768];
 
 static void remember_error(const char *message) {
 	pthread_mutex_lock(&lock);
@@ -48,6 +49,14 @@ bool streamkeep_last_error(char *out, size_t out_size) {
 	if (!out || out_size == 0) return false;
 	pthread_mutex_lock(&lock);
 	snprintf(out, out_size, "%s", last_error_text);
+	pthread_mutex_unlock(&lock);
+	return out[0] != '\0';
+}
+
+bool streamkeep_last_path(char *out, size_t out_size) {
+	if (!out || out_size == 0) return false;
+	pthread_mutex_lock(&lock);
+	snprintf(out, out_size, "%s", last_path);
 	pthread_mutex_unlock(&lock);
 	return out[0] != '\0';
 }
@@ -410,6 +419,9 @@ static void *keep_worker(void *arg) {
 				snprintf(from, sizeof(from), "%s.jpg", src_stem);
 				snprintf(to, sizeof(to), "%s.jpg", dest_stem);
 				copy_bytes(from, to, NULL);
+				pthread_mutex_lock(&lock);
+				snprintf(last_path, sizeof(last_path), "%s", dest);
+				pthread_mutex_unlock(&lock);
 				fprintf(stderr, "streamkeep: %s is now %s\n", path, dest);
 			}
 		} else {
@@ -458,7 +470,7 @@ bool streamkeep_keep(const char *path, bool notify_result) {
 		return false;
 	}
 	running = true;
-	last_error_text[0] = '\0';
+	last_error_text[0] = last_path[0] = '\0';
 	pthread_mutex_unlock(&lock);
 
 	keep_request_t *request = calloc(1, sizeof(*request));

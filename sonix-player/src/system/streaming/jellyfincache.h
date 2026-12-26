@@ -70,6 +70,9 @@ void jellyfincache_prefetch(const jellyfin_entry_t *track);
 // Protects `path` (usually the currently playing track) from LRU eviction.
 void jellyfincache_protect(const char *path);
 
+// Removes one finished track from the cache, unless it is the protected one.
+void jellyfincache_drop(const char *path);
+
 // Abandons any active download and waits for its background thread to finish.
 void jellyfincache_cancel(void);
 

@@ -63,6 +63,9 @@ static long level_db100;
 static volume_output_t level_output = VOLUME_OUTPUT_PHONES;
 int get_volume_percent(void) { return level_index; }
 void set_volume_percent(int percent) { level_index = percent; }
+/* Nothing is being cast here, so the slider moves the player's own volume. */
+void device_state_slide_volume_percent(int percent) { set_volume_percent(percent); }
+int device_state_get_volume_percent(void) { return get_volume_percent(); }
 long alsa_volume_output_db100(int percent) { return percent <= 0 ? ALSA_VOLUME_MUTE_DB100 : level_db100; }
 volume_output_t volume_profile_output(void) { return level_output; }
 

@@ -642,6 +642,13 @@ void jellyfincache_protect(const char *path) {
 	pthread_mutex_unlock(&cache_lock);
 }
 
+void jellyfincache_drop(const char *path) {
+	pthread_mutex_lock(&cache_lock);
+	bool in_use = path && strcmp(protected_path, path) == 0;
+	pthread_mutex_unlock(&cache_lock);
+	if (!in_use && jellyfincache_owns(path) && !growfile_is_growing(path)) remove_track_and_sidecars(path);
+}
+
 void jellyfincache_stats(int *track_count, uint64_t *bytes) {
 	int tracks = 0;
 	uint64_t total = 0;

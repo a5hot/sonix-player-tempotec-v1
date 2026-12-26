@@ -38,4 +38,7 @@ bool streamkeep_busy(void);
 // last keep succeeded or there is no saved failure.
 bool streamkeep_last_error(char *out, size_t out_size);
 
+// Where the last keep that succeeded put its track.
+bool streamkeep_last_path(char *out, size_t out_size);
+
 #endif /* STREAMKEEP_H */
