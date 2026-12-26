@@ -11,7 +11,7 @@ fetches `v1.zip.part1/2` from it): never commit to it.
 - Album art view on the playback screen, with a setting under Display options
 - Armenian font and full Armenian interface; Russian gaps filled
 - Texts a language lacks are shown in English instead of as raw keys
-- For 1.8.0.2, not released yet, each with a setting that is off by default:
+- New in 1.8.0.2, each with a setting that is off by default:
   - Line out for one USB DAC: `system/audio/dacmode.c`, Developer options
   - Whole albums over DLNA: `system/remote/castplay.c`, the cast page
   - Jellyfin lists kept on the card: `system/streaming/jellyfinkeep.c`,
