@@ -1,7 +1,8 @@
 # Nur: where the work stands
 
-Branch `nur` = upstream 1.8.0 plus our additions. `main` stays a plain mirror
-of upstream (the player also fetches `v1.zip.part1/2` from it).
+Branch `nur` = upstream 1.8.0 plus our additions. It is the default branch and
+all work goes there. `main` stays a plain mirror of upstream (the player also
+fetches `v1.zip.part1/2` from it): never commit to it.
 
 ## In the branch
 - Lock previous/next while the screen is off (upstream issue #617, PR #618)
@@ -12,18 +13,53 @@ of upstream (the player also fetches `v1.zip.part1/2` from it).
 - `.github/workflows/nur-release.yml`: daily check for an upstream release,
   merge, version (`1.9.0` -> `1.9.0.1`), release, firmware build, issue
 
-## Not done yet
-1. The name is settled: Nur. The fork has Issues on, `nur` as its default
-   branch, the web emulator workflow off, and a write deploy key whose private
-   half is only in the Actions secret `FORK_PUSH_KEY`.
-2. `nur-release.yml` has not merged a real upstream release yet. Watch the
-   first one.
-3. First install is from the card (`v1.upt` in its root). Later ones are
-   offered by the player, because `ota-repo` now points at the fork.
-4. Nothing has been tried on a real V1. After it has: update PR #618, and only
-   if the owner wants it, offer Armenian and the art view upstream.
-5. Ideas: an Armenian keyboard layout (search cannot type Armenian yet); Tag
-   Manager pages have English texts written straight into the source.
+## On a real V1
+1.8.0.1 was installed from the card over Sonix 1.8.0 on 2026-12-26. It starts,
+and these work: the previous/next lock, the album art view, the Armenian
+interface.
+
+Not tried on a player yet: DLNA, Jellyfin Quick Connect, an update over Wi-Fi.
+
+To go back, put upstream's `v1.upt` on the card and update from it. That needs
+a player that still starts; no button combination that forces an update is
+known.
+
+## Releases
+1. Collect a few features first, then raise `OS_version` in
+   `sonix-packer/assets/V1/usr/resource/sonix/components/system-info.json`
+   (`1.8.0.2 Nur`) and give the tag the same number. Nothing checks that they
+   agree; if the file is behind, the player offers the same update for ever.
+2. The player finds updates through `ota-repo` in the same file, which names
+   the fork. It takes the highest version that has a `v1.upt`, so a release
+   without its image is skipped. Checked in the emulator against the real
+   1.8.0.1: offered to an older version, downloaded, SHA-256 matched.
+3. The first install is from the card, because plain Sonix asks upstream.
+
+## Next
+1. The next upstream release will most likely need a merge by hand. On
+   2026-12-26 `upstream/main` conflicted with `nur` in 11 files: `FEATURES.md`,
+   `Russian.ini`, `dlna_cast.c` and eight tests. `nur-release.yml` then opens
+   an issue and builds nothing. It has not merged a real release yet.
+   Upstream also gained Korean, so the texts of ours need a Korean version;
+   PR #618 has the two for the lock.
+2. PR #618 is ready for review upstream. Offer Armenian and the art view there
+   only if the owner wants it.
+3. Upstream bug, not fixed: after a full scan the page can say "0 tracks
+   found" although all were indexed. `scan_launch()` in `library.c` zeroes
+   `scan_found` for the "looking for changes" pass before the page has read it.
+4. Ideas: an Armenian keyboard layout (search cannot type Armenian yet); Tag
+   Manager pages have English texts written straight into the source; a build
+   check that the tag and `OS_version` agree.
+
+## The fork on GitHub
+Issues are on and the web emulator workflow is off. A write deploy key's
+private half is only in the Actions secret `FORK_PUSH_KEY`. GitHub stops
+scheduled workflows after about 60 days without activity; turn "Nur release"
+back on under Actions.
+
+In a clone with an `upstream` remote, run
+`gh repo set-default a5hot/sonix-player-tempotec-v1`, and still name the
+repository with `-R` for anything that writes: `gh secret` ignored the default.
 
 ## Building
 Firmware images are built by GitHub Actions only. The emulator and the tests
@@ -38,7 +74,18 @@ Install whatever else `make` names as missing. Use one `BUILD` folder for all
 tests, since each folder compiles LVGL again. GCC 15 needs
 `CC='gcc -std=gnu17 -Wno-error=format-truncation' CXX=g++`.
 
-`tools/nur-emu/drv.py` drives the emulator (tap, drag, key, shot).
+## Screenshots
+`tools/nur-emu/drv.py` drives the emulator (tap, drag, key, shot) and
+`tools/nur-emu/walk.py` runs a list of steps in several languages at once:
+
+    python3 tools/nur-emu/walk.py ~/card shots \
+      'en|English|tap:178,265 wait:1 shot:settings' \
+      'hy|Armenian|tap:178,265 wait:1 shot:settings'
+
+Places to tap: Music `62,73`, Settings `178,265`, back `22,48`; in Settings,
+Power `100,290`; on the playback screen, the artwork `120,95`. The first scan
+of a new card: `tap:62,73 tap:120,257 wait:1 tap:174,241 wait:4 tap:120,282`,
+then All tracks `62,100`.
 
 ## Tests
 Pass with 12 languages: stats, sdhealth, batteryprofile, stockkeys, playbutton,
