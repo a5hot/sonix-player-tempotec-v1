@@ -39,6 +39,9 @@ checked (checksums, version, new texts and code). The same day the player
 updated itself from 1.8.0.1 over Wi-Fi; it starts, and the playback screen
 came back with the last song.
 
+1.8.0.3 was released on 2026-12-28; its image was checked the same way. It has not
+been installed on the player yet.
+
 Not tried on a player yet: DLNA in both directions, Jellyfin Quick Connect, the
 three new features of 1.8.0.2 and the fixes of 1.8.0.3. The features were checked in the emulator against
 a pretend USB card, a stand-in renderer that answers like a Denon AVR-X2800H,
