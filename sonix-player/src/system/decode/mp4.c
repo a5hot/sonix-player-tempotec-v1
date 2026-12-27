@@ -988,8 +988,10 @@ static void parse_boxes(mp4_file_t *m, uint64_t start, uint64_t end, track_t *cu
 					size_t volume_offset = version_one ? 48 : 36;
 					if ((b[0] == 0 || version_one) && box.body_size >= volume_offset + 2 &&
 						read_at(m, box.content + volume_offset, b + volume_offset, 2)) {
+						// Zero is what a careless muxer leaves in the field, not a
+						// wish for silence; other players ignore it.
 						current->volume = be16(b + volume_offset);
-						current->has_volume = true;
+						current->has_volume = current->volume != 0;
 					}
 				}
 			}

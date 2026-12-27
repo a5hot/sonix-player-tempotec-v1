@@ -1476,6 +1476,15 @@ static void test_soundcheck_tags(const char *dir) {
 	assert(container && mp4_audio_volume(container) == 0x0080);
 	mp4_close(container);
 
+	// A field left at zero must not silence the track.
+	file.len = 0;
+	append_m4a_ex(&file, false, -1, NULL, NULL, "No Volume", 0);
+	snprintf(path, sizeof(path), "%s/track-volume-zero.m4a", dir);
+	write_fixture(path, file.data, file.len);
+	container = mp4_open(path);
+	assert(container && mp4_audio_volume(container) == 0x0100);
+	mp4_close(container);
+
 	// (b) M4A ALAC with 1/2500 fallback (words 0 & 1 are zero, words 2 & 3 = 0x000004E2 = 1250 -> +3.0103 dB)
 	const char *sc_plus3_alt =
 		" 00000000 00000000 000004E2 000003E8 00000000 00000000 00004000 00004000 00000000 00000000";
