@@ -16,6 +16,16 @@ fetches `v1.zip.part1/2` from it): never commit to it.
   - Whole albums over DLNA: `system/remote/castplay.c`, the cast page
   - Jellyfin lists kept on the card: `system/streaming/jellyfinkeep.c`,
     Jellyfin server settings
+- New in 1.8.0.3, fixes taken from `upstream/main` with `cherry-pick -x` ahead
+  of its next release:
+  - The V1 as a DLNA receiver starts (`sysserver.c` no longer sends the closing
+    zero byte). This touches every command to `sys_server`, Wi-Fi and the card
+    included; its binary clears the buffer before each read, so they still end
+    where they should.
+  - The V1 is left out of its own cast list, fitted by hand to our #583 fix.
+  - The volume in an M4A/MP4 track header is used. Ours on top: zero counts as
+    not set, or such a file would play silently.
+  - A custom Liquid Glass background is there from the first frame.
 - `.github/workflows/nur-release.yml`: daily check for an upstream release,
   merge, version (`1.9.0` -> `1.9.0.1`), release, firmware build, issue
 
@@ -29,8 +39,8 @@ checked (checksums, version, new texts and code). The same day the player
 updated itself from 1.8.0.1 over Wi-Fi; it starts, and the playback screen
 came back with the last song.
 
-Not tried on a player yet: DLNA, Jellyfin Quick Connect, and the three new
-features of 1.8.0.2. Those were checked in the emulator against
+Not tried on a player yet: DLNA in both directions, Jellyfin Quick Connect, the
+three new features of 1.8.0.2 and the fixes of 1.8.0.3. The features were checked in the emulator against
 a pretend USB card, a stand-in renderer that answers like a Denon AVR-X2800H,
 and a stand-in Jellyfin server. Open questions for the real gear: whether the
 player's volume also moves the DAC's own control, and whether the receiver
@@ -43,7 +53,7 @@ known.
 ## Releases
 1. Collect a few features first, then raise `OS_version` in
    `sonix-packer/assets/V1/usr/resource/sonix/components/system-info.json`
-   (`1.8.0.2 Nur`) and give the tag the same number. Nothing checks that they
+   (`1.8.0.3 Nur`) and give the tag the same number. Nothing checks that they
    agree; if the file is behind, the player offers the same update for ever.
 2. The player finds updates through `ota-repo` in the same file, which names
    the fork. It takes the highest version that has a `v1.upt`, so a release
@@ -57,7 +67,7 @@ known.
    `Russian.ini`, `dlna_cast.c` and eight tests. `nur-release.yml` then opens
    an issue and builds nothing. It has not merged a real release yet.
    Upstream also gained Korean, so the texts of ours need a Korean version;
-   PR #618 has the two for the lock.
+   PR #618 has the two for the lock. The fixes in 1.8.0.3 are there already.
 2. Offer Armenian and the art view upstream only if the owner wants it.
 3. Upstream bug, not fixed: after a full scan the page can say "0 tracks
    found" although all were indexed. `scan_launch()` in `library.c` zeroes
@@ -108,6 +118,7 @@ tidal, radio, soundcloud, jellyfin, qobuz, subsonic, system-devmode, otauto,
 musicsettings-rows, main_menu, screensaver, chargescreen, lyricsearch.
 For the 1.8.0.2 features: dacmode, eq, usbhost, usbdac-eq, devoptions,
 volumereadout, volume-overlay, castplay, dlnacast, jellyfinkeep, jellyfin-ui.
+For 1.8.0.3: sysserver, dlnacast, dlnacastdesc, tags, liquidglass-ui.
 Fail the same way on untouched 1.8.0: `peq-ui` (check_entry), `tools-ui`
 (Tape Deck pads). `quickpanel-layout` does not compile
 upstream, and `wifi` does not link (`ota_auto_link_online` has no stand-in). `bootpic`
