@@ -26,6 +26,20 @@ fetches `v1.zip.part1/2` from it): never commit to it.
   - The volume in an M4A/MP4 track header is used. Ours on top: zero counts as
     not set, or such a file would play silently.
   - A custom Liquid Glass background is there from the first frame.
+- New in 1.8.0.4:
+  - Merged `upstream/main` of 2026-12-26, with its Korean, and took PR #621
+    (silent start of hi-res FLAC, issue #620) ahead of its merge.
+  - From `Tartarus6/sonix-player`, by hand: #201 (a USB DAC stays the wired
+    output) and #247 (the USB level is handed over whole).
+  - A USB DAC that does not answer no longer stops the interface: it is
+    questioned on a thread of its own (`usbaudio.c`), and a paused track is
+    taken up again without holding `audio_mutex` (`audio.c`). See *The freeze*.
+  - A Chord DAC (USB vendor 245f) is recognised: `dacmode.c`, `usbaudio.c`.
+  - A Denon or Marantz receiver is switched on by play and on or off from the
+    cast page: `dlna_cast.c`, `castplay.c`.
+  - The scan page keeps its count when a look for changes follows at once.
+- `.github/workflows/nur-tests.yml`: tests and the emulator scenes on every
+  push to `nur` and `work/**`
 - `.github/workflows/nur-release.yml`: daily check for an upstream release,
   merge, version (`1.9.0` -> `1.9.0.1`), release, firmware build, issue
 
@@ -42,6 +56,10 @@ came back with the last song.
 1.8.0.3 was released on 2026-12-28; its image was checked the same way. It has not
 been installed on the player yet.
 
+1.8.0.4 has not been on a player yet. To look at on the real gear: the question
+about the Mojo 2 on first connect, play and pause with the Mojo 2 switched off,
+and whether play brings the Denon out of standby.
+
 Not tried on a player yet: DLNA in both directions, Jellyfin Quick Connect, the
 three new features of 1.8.0.2 and the fixes of 1.8.0.3. The features were checked in the emulator against
 a pretend USB card, a stand-in renderer that answers like a Denon AVR-X2800H,
@@ -53,10 +71,28 @@ To go back, put upstream's `v1.upt` on the card and update from it. That needs
 a player that still starts; no button combination that forces an update is
 known.
 
+## The freeze
+Reported on the real V1: one restart by itself, and a few times a frozen screen
+shortly after switching on, with a switched-off Mojo 2 on USB-C. The emulator
+shows the freeze with a pretend DAC whose transfers time out after a second
+(`tools/nur-emu/usbdac.py`, longest time without a new picture):
+
+| Scene | before | after |
+| --- | --- | --- |
+| Start with a silent DAC connected | 3.2 s | 0.7 s |
+| A silent DAC is plugged in | 3.2 s | 0.5 s |
+| A DAC that takes 60 ms per transfer | 15.6 s | 0.6 s |
+| Play after a pause, DAC gone silent | 134.3 s | 0.8 s |
+
+The restart is **not** explained. If it happens again: Developer options → Log
+to microSD, then read `.local/sonix_player.log`; a rising "rewrite N" there
+would point at the held USB role, which is written again every few seconds when
+the port controller drops it.
+
 ## Releases
 1. Collect a few features first, then raise `OS_version` in
    `sonix-packer/assets/V1/usr/resource/sonix/components/system-info.json`
-   (`1.8.0.3 Nur`) and give the tag the same number. Nothing checks that they
+   (`1.8.0.4 Nur`) and give the tag the same number. Nothing checks that they
    agree; if the file is behind, the player offers the same update for ever.
 2. The player finds updates through `ota-repo` in the same file, which names
    the fork. It takes the highest version that has a `v1.upt`, so a release
@@ -69,12 +105,11 @@ known.
    2026-12-26 `upstream/main` conflicted with `nur` in 11 files: `FEATURES.md`,
    `Russian.ini`, `dlna_cast.c` and eight tests. `nur-release.yml` then opens
    an issue and builds nothing. It has not merged a real release yet.
-   Upstream also gained Korean, so the texts of ours need a Korean version;
-   PR #618 has the two for the lock. The fixes in 1.8.0.3 are there already.
+   That merge is done since 1.8.0.4, so the next one should be small.
 2. Offer Armenian and the art view upstream only if the owner wants it.
-3. Upstream bug, not fixed: after a full scan the page can say "0 tracks
-   found" although all were indexed. `scan_launch()` in `library.c` zeroes
-   `scan_found` for the "looking for changes" pass before the page has read it.
+3. `Tartarus6/sonix-player` PR #182 (look at the SD slot again when a card was
+   swapped during standby) is open there and tried on a HiBy R1 only. Take it
+   once it is merged.
 4. Ideas: an Armenian keyboard layout (search cannot type Armenian yet); Tag
    Manager pages have English texts written straight into the source; a build
    check that the tag and `OS_version` agree.

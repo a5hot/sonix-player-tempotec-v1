@@ -194,6 +194,8 @@ bool library_scan_running(void);
 
 // Tracks written to the index so far -- what the progress page counts up.
 int library_scan_found(void);
+// The same for the full scan alone, the one running or the last one to run.
+int library_full_scan_found(void);
 
 // One coherent progress sample. completed/total belong to this phase, never
 // to the tracks-written counter above. elapsed_ms resets at every boundary.

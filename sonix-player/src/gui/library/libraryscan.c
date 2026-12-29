@@ -107,7 +107,7 @@ static void show_finished(int found) {
 }
 
 static void poll_cb(lv_timer_t *timer) {
-	int found = library_scan_found();
+	int found = library_full_scan_found();
 	lv_label_set_text_fmt(count_label, "%d", found);
 	lv_label_set_text(status_label, found == 1 ? tr("libraryscan_track_found") : tr("libraryscan_tracks_found"));
 

@@ -112,7 +112,18 @@
   100 and EQ, MSEB, balance, mono, ReplayGain and crossfade are left out, so
   the DAC gets the track as it is and sets the level itself. Unplugging brings
   the volume and the effects back. A short message replaces the 48 kHz hint for
-  that DAC, and every other USB device behaves as before.
+  that DAC, and every other USB device behaves as before. A **Chord** DAC, the
+  Mojo 2 among them, is recognised by itself: the first time it is connected the
+  player asks whether to use it this way, and after a yes it does so on every
+  connection. Its own USB volume control is never touched. It gets no general
+  hint about 48 kHz compatibility, only a warning when that mode is on, since it
+  would convert every track down for nothing. For any other DAC the hint is
+  shown once.
+- **A USB DAC that does not answer** - one with its power off or its battery
+  empty is still seen on the port, but each question to it waits a full second.
+  The questions are asked away from the interface, so the player goes on
+  working; a message says when the DAC is not answering, and play gives up on it
+  after ten seconds instead of holding the screen.
 - **In-line remote** - the three-button cable remote: one click play/pause, two
   next, three previous.
 
@@ -274,7 +285,11 @@ a self-signed certificate), and HLS.
   default) the queue goes on by itself, with tags and artwork; the playback
   screen shows the renderer's own position; play, pause, seek and skip act on
   it, and the volume keys move its volume one step per press. The renderer is
-  remembered, and **Stop casting** in the track menu ends it.
+  remembered, and **Stop casting** in the track menu ends it. A Denon or
+  Marantz receiver in standby is switched on by play, and the cast page has a
+  row that switches the chosen receiver on or off. An album going on by itself
+  never switches one back on. The receiver has to keep its network on in standby
+  (on a Denon: Setup → Network → Network Control → Always On).
 - **Wi-Fi** - scan and join the networks in the air, and hidden ones too:
   "Add hidden network" at the foot of the Wi-Fi page takes a name and
   passphrase typed by hand (blank for an open network) and probes for the

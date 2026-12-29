@@ -405,6 +405,9 @@ static atomic_bool scan_cancel;
 static volatile bool scan_db_failed;
 // Polled by the scan page and SonixLink without taking the database lock.
 static atomic_int scan_found;
+// The last full scan's own count: a look for changes that starts right behind it
+// begins counting from zero, and the scan page still has the total to show.
+static atomic_int scan_found_full;
 static char scan_root[512];
 static char scan_folder[512];
 static char scan_file[512];
@@ -4888,6 +4891,7 @@ static void full_scan_run(void) {
 		sortkeys_ready = true;
 	}
 
+	atomic_store_explicit(&scan_found_full, scan_found, memory_order_relaxed);
 	printf("library: scan finished, %d tracks%s\n", scan_found,
 		   scan_db_failed ? " (database error)" : scan_cancel ? " (stopped early)" : "");
 }
@@ -6247,6 +6251,9 @@ static bool scan_launch(const char *root, scan_mode_t mode) {
 	scan_mode = mode;
 	scan_id_base = 0;
 	atomic_store_explicit(&scan_found, 0, memory_order_relaxed);
+	if (mode == SCAN_FULL) {
+		atomic_store_explicit(&scan_found_full, 0, memory_order_relaxed);
+	}
 	scan_cancel = false;
 	scan_db_failed = false;
 	pthread_mutex_lock(&scan_progress_lock);
@@ -6408,6 +6415,11 @@ uint64_t library_session(void) {
 bool library_scan_running(void) { return scan_running; }
 
 int library_scan_found(void) { return atomic_load_explicit(&scan_found, memory_order_relaxed); }
+
+int library_full_scan_found(void) {
+	bool counting = scan_running && scan_mode == SCAN_FULL;
+	return atomic_load_explicit(counting ? &scan_found : &scan_found_full, memory_order_relaxed);
+}
 
 void library_scan_current_folder(char *out, size_t size) {
 	if (!out || size == 0) {
