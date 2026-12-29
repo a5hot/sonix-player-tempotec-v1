@@ -74,6 +74,7 @@
 #include "src/gui/nowplaying/player.h"
 #include "src/gui/library/playlistpage.h"
 #include "src/gui/settings/powersettings.h"
+#include "src/gui/settings/powersoundfilepage.h"
 #include "src/gui/shell/powermenu.h"
 #include "src/gui/shell/quickpanel.h"
 #include "src/gui/bluetooth/btreceiverpage.h"
@@ -89,6 +90,7 @@
 #include "src/gui/shell/welcome.h"
 #include "src/gui/streaming/streaming.h"
 #include "src/gui/shell/switcher.h"
+#include "src/gui/nowplaying/player.h"
 #include "src/gui/settings/timeset.h"
 #include "src/gui/fonts/fonts.h"
 #include "src/gui/shell/icons.h"
@@ -597,6 +599,9 @@ static void key_async_cb(void *user_data) {
 	case GUI_KEY_VOL_UP:
 	case GUI_KEY_VOL_DOWN:
 		break; // answered and returned at the top of this function
+	case GUI_KEY_BACK: switcher_navigate_back(); return;
+	case GUI_KEY_HOME: switcher_navigate_home(); return;
+	case GUI_KEY_PLAYER: player_sheet_open(true); return;
 	}
 
 	switch (key) {
@@ -614,6 +619,10 @@ static void key_async_cb(void *user_data) {
 	case GUI_KEY_VOL_UP:
 	case GUI_KEY_VOL_DOWN:
 		break; // answered at the top, before anything could claim them
+	case GUI_KEY_BACK:
+	case GUI_KEY_HOME:
+	case GUI_KEY_PLAYER:
+		break; // handled before transport actions above
 	}
 }
 
@@ -713,6 +722,7 @@ void gui_init(gui_config_t *cfg) {
 	libraryscan_screen = lv_obj_create(NULL);
 	musicsettings_screen = lv_obj_create(NULL);
 	powersettings_screen = lv_obj_create(NULL);
+	powersoundfilepage_screen = lv_obj_create(NULL);
 	appearance_screen = lv_obj_create(NULL);
 	bootpicpage_screen = lv_obj_create(NULL); // the page the boot screen's Custom pill opens
 	glassbgpage_screen = lv_obj_create(NULL); // the page the glass Background row opens
@@ -937,7 +947,7 @@ void gui_init(gui_config_t *cfg) {
 	// menu.
 	lv_obj_t *const back_swipe_screens[] = {
 		main_menu_screen, music_screen,			browser_screen,	  settings_screen,
-		devoptions_screen, processespage_screen, musicsettings_screen, powersettings_screen, appearance_screen,
+		devoptions_screen, processespage_screen, musicsettings_screen, powersettings_screen, powersoundfilepage_screen, appearance_screen,
 		bootpicpage_screen, glassbgpage_screen, language_screen,
 		medialist_screen,  medialist_tracks_screen, medialist_albums_screen, audiobooks_screen, audiobooksettings_screen,
 		stats_screen, stats_artists_screen, stats_albums_screen,
@@ -957,6 +967,7 @@ void gui_init(gui_config_t *cfg) {
 	quickpanel_init(cfg); // above the pages, under the popover/power menu
 	popover_init(); // last: its veil must sit above the other top-layer chrome
 	powersettings_init(cfg);
+	powersoundfilepage_init(cfg);
 	confirm_init(cfg);
 	toast_init(cfg);
 

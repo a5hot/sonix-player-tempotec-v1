@@ -22,6 +22,7 @@ make -C sonix-player/tests peq-ui
 make -C sonix-player/tests quickpanel-layout
 make -C sonix-player/tests btreceiver-session
 make -C sonix-player/tests power-display
+make -C sonix-player/tests powersound powersound-ui
 make -C sonix-player/tests chargerattached
 make -C sonix-player/tests batteryprofile batteryprofile-ui
 make -C sonix-player/tests sdhealth
@@ -59,7 +60,7 @@ make -C sonix-player/tests subsonicdl
 make -C sonix-player/tests subsonic-all
 ```
 
-The non-UI suites require only a C compiler, Make and Python 3 (plus standard pthread/dl/math libraries). The `hiresbadge-ui`, `peq-ui`, `quickpanel-layout`, `btreceiver-session`, `power-display`, `batteryprofile-ui`, `sdhealth-ui`, `corners`, `playbutton`, `musicsettings-rows`, `volume-overlay`, `playerdeck`, `vinylayout`, `waveform-overlay`, `edge-lock`, `home-swipe`, `switcher-scroll`, `tidal-ui` and aggregate `ui` targets also need the LVGL 9.6.0 checkout described below. None requires ALSA, SDL, a MIPS toolchain, a music server, a real account, or downloaded audio.
+The non-UI suites require only a C compiler, Make and Python 3 (plus standard pthread/dl/math libraries). The `hiresbadge-ui`, `peq-ui`, `quickpanel-layout`, `btreceiver-session`, `power-display`, `powersound-ui`, `batteryprofile-ui`, `sdhealth-ui`, `corners`, `playbutton`, `musicsettings-rows`, `volume-overlay`, `playerdeck`, `vinylayout`, `waveform-overlay`, `edge-lock`, `home-swipe`, `switcher-scroll`, `tidal-ui` and aggregate `ui` targets also need the LVGL 9.6.0 checkout described below. None requires ALSA, SDL, a MIPS toolchain, a music server, a real account, or downloaded audio.
 
 `run_subsonic_tests.py` starts a temporary threaded localhost HTTP server plus three HTTPS servers carrying the certificates in `tls_fixtures.py`, runs the C binary with a private temporary config directory, verifies its requests, then shuts down. All account values are synthetic. Build products live in ignored `.build/`; response/PCM fixtures are generated in memory rather than added to Git, and the three test certificates are pasted into that Python file rather than downloaded.
 
@@ -107,9 +108,9 @@ The `lyrics-size-ui` test exercises the lyrics text-size and timing popovers on 
 
 The `batteryprofile` test uses temporary sysfs files and a wrapped I²C adapter to check stock V1 units, missing or invalid readings, read-only charge-limit access, discharge estimates, and same-source deltas. `batteryprofile-ui` drives the production page at 240×320 with fake battery samples. It covers USB and screen-off behavior, charge history, baseline and resample actions, polling off-page, and translated metric layouts. To validate a real cell's load response, follow the [on-device A/B procedure](../../docs/battery-profiler.md).
 
-The `sdhealth` aggregate runs three checks for the [SD card health page](../../docs/sd-card-health.md). `sdbench` injects a fake 4K card and clock to cover rate formatting, healthy and slow cards, bad blocks, 250 ms stalls, identical distant probes as a fake-capacity hint, cancellation, verdict priority and the real `O_DIRECT`/buffered path against a temporary sparse file. `sdhealth-ui` drives the production 240×320 page with a synchronous wrapped worker and covers running/progress, every verdict, USB and missing-card guards before and during a run, cancel, stale-worker isolation, thread-start failure, the 15-second stalled-read watchdog, theme refresh and larger text across all 11 languages. `sdhealth-keys` checks that every `sd_health_*` literal used by the page has a non-empty value in every shipped INI, that there are no stale or duplicate keys, and that the files stay below `lang.c`'s table cap. None needs a real card; physical interpretation of the numbers is described in the guide.
+The `sdhealth` aggregate runs three checks for the [SD card health page](../../docs/sd-card-health.md). `sdbench` injects a fake 4K card and clock to cover rate formatting, healthy and slow cards, bad blocks, 250 ms stalls, identical distant probes as a fake-capacity hint, cancellation, verdict priority and the real `O_DIRECT`/buffered path against a temporary sparse file. `sdhealth-ui` drives the production 240×320 page with a synchronous wrapped worker and covers running/progress, every verdict, USB and missing-card guards before and during a run, cancel, stale-worker isolation, thread-start failure, the 15-second stalled-read watchdog, theme refresh and larger text across all 12 languages. `sdhealth-keys` checks that every `sd_health_*` literal used by the page has a non-empty value in every shipped INI, that there are no stale or duplicate keys, and that the files stay below `lang.c`'s table cap. None needs a real card; physical interpretation of the numbers is described in the guide.
 
-The `musicsettings-rows` UI test checks that NOS does not reuse Filters' waveform bitmap and that the expandable DSD gain card shares the icon/title columns and collapsed midline of ordinary Music settings rows across all 11 shipped languages, all five themes, both switch states and larger text.
+The `musicsettings-rows` UI test checks that NOS does not reuse Filters' waveform bitmap and that the expandable DSD gain card shares the icon/title columns and collapsed midline of ordinary Music settings rows across all 12 shipped languages, all five themes, both switch states and larger text.
 
 The `tagwrite` suite checks FLAC and ID3 rewrites, artwork/audio preservation, validation and refusal of unsafe layouts. The `artsearch` suite uses a mocked network to test catalog parsing, URL validation and download limits. The aggregate `ui` suite exercises the Tag Manager browser, editor and cover selection at the V1 resolution with a mocked service.
 
@@ -128,7 +129,9 @@ Checks include:
 - chunk extensions/trailers, transfer framing never reaching the reader, truncation/empty bodies/error pages, and retry after timeouts inside a chunk size, CRLF and trailer;
 - cancellation during HTTP header setup, a stalled body, and reader starvation, followed by generation-safe reuse;
 - nonmutating playlist next-track look-ahead across repeat/shuffle/ordered modes;
-- exclusive decoder leases, both handoff/teardown orders, failed pre-cache retry suppression, repeat-one starting at byte zero, account-change invalidation with an outstanding lease, metadata lookup and unsupported raw codecs.
+- exclusive decoder leases, both handoff/teardown orders, failed pre-cache retry suppression, repeat-one starting at byte zero, account-change invalidation with an outstanding lease, metadata lookup, and queueing DSF/DFF as original raw streams.
+
+`make -C sonix-player/tests dsd-stream` also verifies forward-readable DSF and DFF headers and confirms the decoder emits the original DSD bits in alternating DoP frames without requiring a seek back into consumed audio.
 
 ## Bluetooth startup, receive links and coexistence
 
@@ -266,9 +269,11 @@ The config store is a temporary file; nothing else is stubbed.
 
 `make -C sonix-player/tests usbdac-eq` includes the production USB DAC input
 handler and links the real DSP engine. It checks that signed 32-bit PCM changes
-with GEQ, PEQ or MSEB enabled, off-state PCM is unchanged, and DSD words remain
-bit-for-bit intact with all three effects enabled. It builds no gadget and
-opens no ALSA device.
+with GEQ, PEQ or MSEB enabled, off-state PCM is unchanged, native DSD remains
+bit-for-bit intact, and alternating DoP markers in both channels are detected.
+Right-aligned DoP is normalized to the left-aligned S32 layout expected by the
+onboard DAC before the bit-perfect external-write path bypasses software volume,
+visualization and DSP. It builds no gadget and opens no ALSA device.
 
 `make -C sonix-player/tests usbdac-latency` checks the saved profile is off by
 default, selects the 46 ms request when enabled, survives a simulated restart,
@@ -277,11 +282,11 @@ falls back to 80 ms when the smaller buffer is refused, and leaves the existing
 floor: the low-latency buffer and the override floor must keep audio.c's four
 periods at or above the ~350-frame size the AIC is proven to run, even at
 32 kHz (the 20 ms request that stalled a real V1 fails this). It also
-checks the new DAC-page strings in all eleven language files. It does not open
+checks the new DAC-page strings in all twelve language files. It does not open
 ALSA or claim a measured end-to-end latency; that still needs a physical V1.
 
 `make -C sonix-player/tests peq-ui` links the real PEQ page and DSP engine to
-LVGL's headless renderer. It checks the profile pills at 240×320 in all eleven
+LVGL's headless renderer. It checks the profile pills at 240×320 in all twelve
 languages and five themes, the translated Automatic Level switch and its
 independence from PEQ enable/profile state, list-offset retention when leaving
 and returning from a child screen, selection and back-drag guarding, refresh of
@@ -534,7 +539,7 @@ colour for the sleeve, and the accent as `chrome_accent()` chooses it. The
   with their colour. A table of the looks anyone will see is checked as pixels,
   and 600 arbitrary colours (custom palettes, a sleeve's tint) are held to the
   same floor.
-- Both new texts exist in all eleven language files.
+- Both new texts exist in all twelve language files.
 
 Set `SONIX_PLAYBUTTON_SNAPSHOTS` to an output prefix to also write
 `<prefix>sheet.ppm`, the button in both looks under every palette and a spread of
@@ -744,9 +749,23 @@ that are easy to get wrong. Checks include:
   oldest one is reachable at all, an episode both sources know keeps the id the
   directory gave it, one only the feed knows gets an id derived from its guid,
   and that episode then plays when asked for by the id it was listed under;
+- a show Apple lists with no feed address and no episode rows -- Radio
+  France switches both off, which left its shows findable and followable
+  with an empty episode list -- is listed from its own feed instead: the
+  address is read from the `<link rel="alternate" type="application/rss+xml">`
+  its page on radiofrance.fr declares, the page found from the station and
+  title Apple returns, slugged with accents folded and up to three
+  spellings tried (the title whole, without a trailing parenthesis, without
+  the station's name, without its article), the result remembered per show
+  including a page that declares no feed, and an episode listed from that
+  feed found again by its id. A publisher outside the six stations fetches
+  no page -- including one whose name merely contains a station's -- and a
+  show with no episode rows whose row does carry a feed address is read
+  from that address directly;
 - the feed is *not* fetched when it would not help -- a show that has exactly
   as many episodes as arrived, a page smaller than the ceiling, a lookup whose
-  list is one row short of it, or a show whose row carries no feed address --
+  list is one row short of it, or a show the directory did list episodes for
+  whose row carries no feed address --
   and is not believed when it is the shorter of the two lists, which is what
   keeps a show that publishes only trailers from losing the episodes its
   directory does index;
@@ -765,9 +784,12 @@ forced, when the show row is counted as an episode, when the artwork is left
 at 100 px, when the duration is left in milliseconds, when the chart depth is
 fixed, when the declared audio type is hardcoded, when the feed is read without
 the list having hit the ceiling, when any feed at all is believed over the
-directory's, when the episode-by-id lookup does not fall back to it, and when
+directory's, when the episode-by-id lookup does not fall back to it, when
 the memory of which show an episode belongs to is too small to reach the start
-of a long list.
+of a long list, when a show with no episode rows is left empty although its
+page declares a feed, when a publisher that merely contains a station's name
+is sent to radiofrance.fr, and when a resolved feed address -- or its
+absence -- is not remembered.
 
 This tests the requests and the parsing, not the download or the playback of
 what comes back; those have their own suites and see only the structs, which
@@ -980,6 +1002,13 @@ the guarded level rather than loop forever.
 This tests the userspace workaround for issue #267, not a physical PWM driver,
 touch gesture, panel, audio link or standby current. Hardware acceptance steps
 and the distinction from the separate battery-drain report are in `PATCHES.md`.
+
+`make -C sonix-player/tests powersound powersound-ui` checks the optional power
+sounds: independent saved choices, click-free chime edges and DAC lead-in,
+WAV/FLAC/MP3 decoding through four seconds (including exact and over-limit
+fixtures), custom paths and symlink refusal, the 240×320 selectors and SD
+picker, preview errors and all 12 shipped languages. The sink is a recorder;
+physical jack and Bluetooth routing still need an on-device check.
 
 ## Volume as voltage
 

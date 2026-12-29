@@ -3,11 +3,23 @@
 ## Setup
 
 1. Connect the V1 to Wi-Fi.
-2. Open **Streaming → Subsonic**. The home page is four tiles — **Server settings**, **Test connection**, **Music folders** and **Artists** — two by two, with the picture above its caption in every theme, the same cards the SoundCloud home page draws. There is nothing below them to scroll to. The Streaming section lists Subsonic in both its regular grid and its compact Tokyo Night list.
-3. Open **Server settings**.
+2. Open **Streaming → Subsonic**. The home page is five tiles — **All songs**, **Albums**, **Artists**, **Playlists** and **Music folders**, in that order — two by three with Music folders across the last row, the picture above its caption in every theme, the same cards the SoundCloud home page draws. There is nothing below them to scroll to. The gear in the top corner opens **Server settings**; the arrow beside it opens the downloads. The Streaming section lists Subsonic in both its regular grid and its compact Tokyo Night list.
+3. Open **Server settings** (the gear). Tapping a tile before a server is saved opens it too.
 4. Enter the server base URL, username and password. For example, `https://music.example.com` or `http://192.168.1.20:4747`. A reverse-proxy prefix such as `/gonic` is supported; a pasted trailing `/rest/` is normalized. Use an IPv4 address or DNS name, not a literal IPv6 URL.
-5. Choose **Connect / save**. Saving an account stops existing Subsonic playback and invalidates its old browser/queue IDs; select a track again after reconnecting. A worker checks `ping.view`; the UI never waits in a socket call. No Qobuz/Tidal/Podcast application key is required.
-6. Browse **Music folders** or **Artists**, then select a track. Tracks from the **current page** become the queue (up to 200); use Previous/Next page for larger directories or albums.
+5. Choose **Connect / save**. Saving an account stops existing Subsonic playback and invalidates its old browser/queue IDs; select a track again after reconnecting. A worker checks `ping.view`; the UI never waits in a socket call. **Test connection**, under it, pings the saved account again later. No Qobuz/Tidal/Podcast application key is required.
+6. Pick a way in, then select a track. Tracks from the **current page** become the queue (up to 200); use Previous/Next page for anything longer.
+
+### Browsing
+
+| Tile | Request | Lists |
+| --- | --- | --- |
+| All songs | `search3` with `query=""`, `artistCount=0`, `albumCount=0`, paged by `songCount`/`songOffset` | Every song on the server, in the server's order |
+| Albums | `getAlbumList2`, `type=alphabeticalByName`, paged by `size`/`offset` | Every album A–Z; an album opens its songs (`getAlbum`) |
+| Artists | `getArtists` | Artists; an artist opens its albums (`getArtist`) |
+| Playlists | `getPlaylists` | The account's playlists; a playlist opens its songs (`getPlaylist`) |
+| Music folders | `getMusicFolders` → `getIndexes` → `getMusicDirectory` | The server's folder tree |
+
+All songs and Albums are paged by the server, 200 at a time. The other lists come whole from the server and are paged on the player. In All songs, Albums and a playlist, each row shows its artist after the title (`Title · Artist`), because those lists mix artists. All songs depends on the empty-query `search3` that OpenSubsonic requires. Navidrome, Gonic and Ampache support it; an older server that does not (Airsonic, for example) shows an empty list or an error there, and the other tiles still work. Search is not offered.
 
 ### Quality
 
@@ -16,11 +28,11 @@
 | MP3, 256 (default) | `format=mp3&maxBitRate=256` | Conservative CPU/bandwidth default |
 | MP3, 320 | `format=mp3&maxBitRate=320` | Higher bitrate |
 | Opus, 256/320 | `format=opus&maxBitRate=256` or `320` | Server-provided Opus; output is 48 kHz |
-| Raw | `format=raw`, no `maxBitRate` | Original **FLAC, MP3 or Opus** on a good home network |
+| Raw | `format=raw`, no `maxBitRate` | Original **FLAC, MP3, Opus, DSF or DFF** on a good home network |
 
-The bitrate is a **server-side ceiling**, not a promise that every file will be encoded at that rate. Configure/enable transcoding on Gonic or your compatible server. If the server ignores the requested format, playback refuses the mismatched codec rather than scanning the stream for another decoder.
+The bitrate is a **server-side ceiling**, not a promise that every file will be encoded at that rate. Configure/enable transcoding on Gonic or your compatible server. If the server ignores the requested format, playback refuses the mismatched codec rather than scanning the stream for another decoder. Raw DSD is bandwidth-intensive: stereo DSD128 alone is about **11.3 Mbit/s** before transport overhead. If the Wi-Fi link cannot sustain the source rate, choose MP3/Opus transcoding rather than Raw.
 
-Raw means the original compressed file, **not PCM**. Recognized suffixes are `flac`, `mp3` and `opus`; Opus stored as `.ogg` should be transcoded too. WAV, MP4/AAC/ALAC, Vorbis, DSD, APE and other originals are not handled by this forward-readable bridge; choose MP3/Opus transcoding instead. Unsupported raw entries are omitted from a page's playback queue, with an error if the selected track itself is unsupported. A quality change applies to the next queue created by selecting a track, not to a queue already playing.
+Raw means the original file, **not PCM**. Recognized suffixes are `flac`, `mp3`, `opus`, `dsf` and `dff`; Opus stored as `.ogg` should be transcoded too. DSF/DFF are streamed through the native DSD decoder and packed into DoP without PCM conversion; they require a DoP-capable output. WAV, MP4/AAC/ALAC, Vorbis, APE and other originals are not handled by this forward-readable bridge; choose MP3/Opus transcoding instead. Unsupported raw entries are omitted from a page's playback queue, with an error if the selected track itself is unsupported. A quality change applies to the next queue created by selecting a track, not to a queue already playing.
 
 ### Credentials and TLS
 
@@ -37,7 +49,7 @@ Raw means the original compressed file, **not PCM**. Recognized suffixes are `fl
 
 Streaming is not the only way to listen: a track, or the rest of the page it sits on, can be **saved to the card** once and played from there afterwards, without Wi-Fi and without the server. Long-press a track — a press, not a tap — and choose **Save this track** or **Save the whole album**; on an album or folder page the second saves every track from the pressed one to the end of the page, so press the first track for the whole album. **Downloads** on the same menu, or the arrow in the corner of the Subsonic home page, opens the list of everything already saved.
 
-- Files are written as ordinary audio, in the format the **Quality** setting selects: MP3 or Opus transcoded by your server, or the original file when Raw is chosen. A download therefore holds exactly the bytes playback would have streamed, and changing Quality later does not rewrite what is already saved; new downloads use the new setting. Raw files that are not FLAC, MP3 or Opus are refused, as they are for playback.
+- Files are written as ordinary audio, in the format the **Quality** setting selects: MP3 or Opus transcoded by your server, or the original file when Raw is chosen. A download therefore holds exactly the bytes playback would have streamed, and changing Quality later does not rewrite what is already saved; new downloads use the new setting. Raw files that are not FLAC, MP3, Opus, DSF or DFF are refused, as they are for playback.
 - They go to `<card>/Music/Subsonic Downloads/<artist>/<album>/<artist> - <title>.<ext>`, named from each track's own tags — the same `Music` folder the other streaming services save into, so they are ordinary local tracks for the library, playlists and the rest of the player. Characters a FAT card cannot store are replaced, and long names are shortened on a character boundary. Each album folder also gets its `cover.jpg`/`cover.png` artwork (once, from the server) and a small hidden marker recording which album it belongs to, so two albums with the same name do not overwrite each other.
 - One download runs at a time, in the background: browsing, playback and the rest of the player keep working, and the progress card on the Downloads page shows the track and how far it has got. A second request while one is running is refused rather than queued. Wi-Fi is kept awake while a download runs, however the Wi-Fi policy is set; playback of a saved file is ordinary local playback and does not need the server.
 - A file is written beside its final name with a `.part` suffix and only renamed once it is complete and its length matches what the server promised. A cut connection, a cancelled download, or a card removed mid-transfer therefore leaves no half-written track, and a cancelled or failed file is deleted rather than played later. Tracks already saved at the current quality are recognised and skipped, so an album can be downloaded again after adding a track.

@@ -1804,6 +1804,14 @@ static int bridge_read_opus(void *source, unsigned char *out, int bytes) {
 	return bytes > 0 ? (int)streambridge_read(source, out, (size_t)bytes) : 0;
 }
 
+static size_t bridge_read_dsd(void *source, void *out, size_t bytes) {
+	return streambridge_read(source, out, bytes);
+}
+
+static bool bridge_seek_dsd(void *source, uint64_t offset) {
+	return offset <= INT64_MAX && streambridge_seek(source, (int64_t)offset, false);
+}
+
 static decoder_t *decoder_open_buffered(const char *path, decode_format_t format) {
 	int duration = 0;
 	streambridge_t *source = subsonicstream_acquire(path, &duration, NULL);
@@ -1833,6 +1841,9 @@ static decoder_t *decoder_open_buffered(const char *path, decode_format_t format
 				break;
 			}
 		}
+	} else if (format == DECODE_FORMAT_DSD) {
+		signature = (bytes >= 4 && memcmp(head, "DSD ", 4) == 0) ||
+			(bytes >= 16 && memcmp(head, "FRM8", 4) == 0 && memcmp(head + 12, "DSD ", 4) == 0);
 	}
 	if (!signature) {
 		streambridge_fail(source, "subsonic_codec_mismatch");
@@ -1890,6 +1901,18 @@ static decoder_t *decoder_open_buffered(const char *path, decode_format_t format
 		dec->channels = opusdec_channels(dec->impl.opus);
 		dec->sample_rate = opusdec_sample_rate(dec->impl.opus);
 		dec->total_pcm_frames = opusdec_total_frames(dec->impl.opus);
+		break;
+	case DECODE_FORMAT_DSD:
+		dec->impl.dsd = dsd_open_stream(source, bridge_read_dsd, bridge_seek_dsd);
+		if (!dec->impl.dsd) {
+			free(dec);
+			streambridge_fail(source, "subsonic_codec_mismatch");
+			subsonicstream_release(source);
+			return NULL;
+		}
+		dec->channels = dsd_channels(dec->impl.dsd);
+		dec->sample_rate = dsd_output_rate(dec->impl.dsd);
+		dec->total_pcm_frames = dsd_total_frames(dec->impl.dsd);
 		break;
 	default:
 		free(dec);

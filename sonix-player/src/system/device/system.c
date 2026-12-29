@@ -1684,6 +1684,7 @@ static keymap_action_t effective_action(keymap_button_t button) {
 // How long after the first click of the double-click button a second one still
 // counts, and so how long that button's own action waits.
 #define DOUBLE_CLICK_MS 350
+#define PLAY_HOLD_MS 600
 
 static bool is_double_button(int code, bool headset) {
 	return !headset && code >= 0 && keymap_double_enabled() && keymap_button_for_code(code) == keymap_double_button();
@@ -1800,6 +1801,15 @@ static void run_mapped_action(keymap_button_t button) {
 	case KEYMAP_ACTION_VOLUME_DOWN:
 		apply_volume_step(KEY_VOLUMEDOWN);
 		break;
+	case KEYMAP_ACTION_BACK:
+		gui_notify_key(GUI_KEY_BACK);
+		break;
+	case KEYMAP_ACTION_HOME:
+		gui_notify_key(GUI_KEY_HOME);
+		break;
+	case KEYMAP_ACTION_PLAYER:
+		gui_notify_key(GUI_KEY_PLAYER);
+		break;
 	case KEYMAP_ACTION_NONE:
 	default:
 		break;
@@ -1807,23 +1817,12 @@ static void run_mapped_action(keymap_button_t button) {
 }
 
 static void handle_key_press(const char *node, int code, bool headset) {
-	// Video player active: next/prev seek, play/pause toggles. Volume keys
-	// fall through to normal volume handling.
+	// In video mode transport actions have video-specific meanings (next and
+	// previous seek rather than changing the music queue). Resolve the side
+	// button's effective mapping first, though: the second tap of a double-click
+	// temporarily overrides Play with Back, and must not be swallowed by the
+	// raw KEY_PLAYPAUSE case below.
 	if (videoplayer_is_active()) {
-		switch (code) {
-		case KEY_PLAYPAUSE:
-			videoplayer_toggle_pause();
-			return;
-		case KEY_NEXTSONG:
-			videoplayer_seek(30.0);
-			return;
-		case KEY_PREVIOUSSONG:
-			videoplayer_seek(-30.0);
-			return;
-		default:
-			break;
-		}
-		// Side buttons mapped through keymap: check for play/seek actions.
 		if (!headset) {
 			keymap_button_t button = keymap_button_for_code(code);
 			if (button != KEYMAP_BTN_COUNT) {
@@ -1837,9 +1836,29 @@ static void handle_key_press(const char *node, int code, bool headset) {
 				case KEYMAP_ACTION_PREV:
 					videoplayer_seek(-30.0);
 					return;
+				case KEYMAP_ACTION_BACK:
+			case KEYMAP_ACTION_HOME:
+			case KEYMAP_ACTION_PLAYER:
+					run_mapped_action(button);
+					return;
 				default:
 					break;
 				}
+			}
+		} else {
+			// The inline remote isn't remapped; retain its transport behaviour.
+			switch (code) {
+			case KEY_PLAYPAUSE:
+				videoplayer_toggle_pause();
+				return;
+			case KEY_NEXTSONG:
+				videoplayer_seek(30.0);
+				return;
+			case KEY_PREVIOUSSONG:
+				videoplayer_seek(-30.0);
+				return;
+			default:
+				break;
 			}
 		}
 		// Fall through for unhandled keys (volume, power, etc.)
@@ -2005,7 +2024,10 @@ static void *input_thread_func(void *arg) {
 		int timeout = -1;
 		uint32_t now = now_ms();
 
-		if (key_repeats_held(held, info->headset)) {
+		if (!info->headset && held == KEY_PLAYPAUSE && effective_action(KEYMAP_BTN_PLAY) == KEYMAP_ACTION_PLAY_PAUSE && !held_repeated) {
+			uint32_t due = held_since + PLAY_HOLD_MS;
+			timeout = (int)(due > now ? due - now : 0);
+		} else if (key_repeats_held(held, info->headset)) {
 			timeout = (int)(next_repeat > now ? next_repeat - now : 0);
 		} else if (held == KEY_POWER && !long_press_done) {
 			uint32_t due = held_since + POWER_LONG_PRESS_MS;
@@ -2075,8 +2097,13 @@ static void *input_thread_func(void *arg) {
 			// this one is already repeating.
 			bool suppressed = combo_active();
 
+			// A held Play button opens Now Playing; its release is consumed, not toggled.
+			if (!info->headset && held == KEY_PLAYPAUSE && effective_action(KEYMAP_BTN_PLAY) == KEYMAP_ACTION_PLAY_PAUSE && !held_repeated && (int32_t)(now - (held_since + PLAY_HOLD_MS)) >= 0) {
+				gui_notify_key(GUI_KEY_PLAYER);
+				held_repeated = true;
+			}
 			// The wait may have ended for another deadline than the held key's.
-			if (key_repeats_held(held, info->headset)) {
+			if (!held_repeated && key_repeats_held(held, info->headset)) {
 				if ((int32_t)(now - next_repeat) < 0) {
 					continue;
 				}

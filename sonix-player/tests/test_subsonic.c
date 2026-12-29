@@ -129,6 +129,37 @@ static void test_client(const char *directory) {
 	n = subsonic_browse(SUBSONIC_BROWSE_ALBUM, "album/0", 0, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
 	assert(n == 2 && entries[0].kind == SUBSONIC_TRACK);
 
+	// All songs: search3 pages on the server, one entry past the page says
+	// whether there is another, and a page past the end is empty, not an error.
+	n = subsonic_browse(SUBSONIC_BROWSE_SONGS, NULL, 0, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == SUBSONIC_PAGE_SIZE && more && entries[0].kind == SUBSONIC_TRACK);
+	assert(strcmp(entries[0].id, "all/0") == 0 && strcmp(entries[SUBSONIC_PAGE_SIZE - 1].id, "all/199") == 0);
+	assert(strcmp(entries[0].artist, "Artist") == 0 && strcmp(entries[0].suffix, "flac") == 0);
+	n = subsonic_browse(SUBSONIC_BROWSE_SONGS, NULL, SUBSONIC_PAGE_SIZE, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == 3 && !more && strcmp(entries[0].id, "all/200") == 0);
+	n = subsonic_browse(SUBSONIC_BROWSE_SONGS, NULL, 400, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == 0 && !more);
+
+	// Albums A-Z: getAlbumList2, also paged on the server. Exactly one page's
+	// worth plus one makes a second page holding the one.
+	n = subsonic_browse(SUBSONIC_BROWSE_ALBUMS, NULL, 0, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == SUBSONIC_PAGE_SIZE && more && entries[0].kind == SUBSONIC_ALBUM);
+	assert(strcmp(entries[0].id, "album/0") == 0 && strcmp(entries[0].title, "Album 0") == 0);
+	assert(strcmp(entries[0].artist, "Artist 0") == 0);
+	n = subsonic_browse(SUBSONIC_BROWSE_ALBUMS, NULL, SUBSONIC_PAGE_SIZE, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == 1 && !more && strcmp(entries[0].id, "album/200") == 0);
+
+	// Playlists, then one playlist's songs; an empty playlist is zero songs.
+	n = subsonic_browse(SUBSONIC_BROWSE_PLAYLISTS, NULL, 0, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == 2 && !more && entries[0].kind == SUBSONIC_PLAYLIST && entries[1].kind == SUBSONIC_PLAYLIST);
+	assert(strcmp(entries[0].id, "pl/1") == 0 && strcmp(entries[0].title, "Road trip") == 0);
+	assert(strcmp(entries[1].id, "800") == 0);
+	n = subsonic_browse(SUBSONIC_BROWSE_PLAYLIST, "pl/1", 0, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == 2 && !more && entries[0].kind == SUBSONIC_TRACK && entries[1].kind == SUBSONIC_TRACK);
+	assert(strcmp(entries[0].id, "song/1?+") == 0 && strcmp(entries[1].title, "Other") == 0);
+	n = subsonic_browse(SUBSONIC_BROWSE_PLAYLIST, "800", 0, entries, SUBSONIC_PAGE_SIZE, &more, error, sizeof(error));
+	assert(n == 0 && !more);
+
 	const char *bad_albums[] = {"auth-error", "auth-text", "bad-json", "too-large", "too-many-tokens"};
 	const char *failures[] = {"subsonic_auth_failed", "subsonic_auth_failed", "subsonic_invalid_response", "subsonic_response_too_large", "subsonic_invalid_response"};
 	for (size_t i = 0; i < sizeof(bad_albums) / sizeof(bad_albums[0]); i++) {
@@ -623,10 +654,14 @@ static void test_leases(void) {
 
 	subsonic_set_quality((subsonic_quality_t){SUBSONIC_FORMAT_RAW, 256});
 	strcpy(tracks[1].suffix, "dsf");
-	assert(!subsonicstream_queue(tracks, 2, 1, paths, pointers, &count, &selected, error, sizeof(error)));
-	assert(strcmp(error, "subsonic_raw_unsupported") == 0);
+	assert(subsonicstream_queue(tracks, 2, 1, paths, pointers, &count, &selected, error, sizeof(error)));
+	assert(count == 2 && selected == 1 && strstr(paths[1], ".dsf"));
+	strcpy(tracks[1].suffix, "dff");
+	assert(subsonicstream_queue(tracks, 2, 1, paths, pointers, &count, &selected, error, sizeof(error)));
+	assert(count == 2 && selected == 1 && strstr(paths[1], ".dff"));
+	strcpy(tracks[1].suffix, "dsf");
 	assert(subsonicstream_queue(tracks, 2, 0, paths, pointers, &count, &selected, error, sizeof(error)));
-	assert(count == 1 && strstr(paths[0], ".flac"));
+	assert(count == 2 && selected == 0 && strstr(paths[0], ".flac") && strstr(paths[1], ".dsf"));
 	assert(subsonicstream_prepare(paths[0], sizeof(paths[0])));
 	first = subsonicstream_acquire(paths[0], NULL, NULL);
 	assert(first); // reset while an outgoing decoder still owns its source

@@ -26,8 +26,9 @@ CORE = $(ROOT)/src/system/streaming/subsonic.c \
 
 .PHONY: test sanitize clean extractkeys qobuz gbdb sdhealth sdhealth-keys
 
-test: $(BUILD)/test_subsonic
+test: $(BUILD)/test_subsonic $(BUILD)/test_dsd_stream
 	python3 run_subsonic_tests.py $(BUILD)/test_subsonic
+	$(BUILD)/test_dsd_stream
 
 # Tape Deck worker tests: a fake capture/output PCM and a real temporary card.
 .PHONY: tapedeck tools-ui
@@ -198,7 +199,7 @@ $(BUILD)/test_sdbench: $(SDBENCH_SRC) $(ROOT)/src/system/device/sdbench.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(SDBENCH_SRC) $(LDFLAGS) $(LDLIBS)
 
 # Every sd_health_* literal used by the page must be present, with a value, in
-# all eleven shipped language files; no stale keys and no silent truncation at
+# all twelve shipped language files; no stale keys and no silent truncation at
 # lang.c's MAX_ENTRIES. The rest of the INIs have historical language-specific
 # keys, so this check is deliberately scoped to the new page.
 sdhealth-keys:
@@ -394,9 +395,9 @@ $(BUILD)/test_usbhostprobe: test_usbhostprobe.c $(ROOT)/src/system/audio/usbhost
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_usbhostprobe.c $(LDFLAGS) $(LDLIBS)
 
-# USB DAC PCM uses the same DSP chain while the DSD stream remains untouched.
-# The test includes usbdac.c to exercise its real format gate without building
-# the gadget or opening an audio device.
+# USB DAC PCM uses the same DSP chain while native DSD and marker-confirmed
+# DoP remain untouched. The test includes usbdac.c without building the gadget
+# or opening an audio device.
 .PHONY: usbdac-eq
 usbdac-eq: $(BUILD)/test_usbdac_eq
 	$(BUILD)/test_usbdac_eq
@@ -711,6 +712,16 @@ $(BUILD)/test_lrclib: $(LRCLIB_SRC) $(ROOT)/src/system/library/lrclib.c \
                       $(ROOT)/src/system/library/lrclib.h $(ROOT)/src/system/core/json.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $(LRCLIB_SRC) $(LDFLAGS) $(LDLIBS)
+
+# DSD's forward-only network source must preserve the original bits while
+# parsing a DSF header and packing alternating DoP markers.
+.PHONY: dsd-stream
+dsd-stream: $(BUILD)/test_dsd_stream
+	$(BUILD)/test_dsd_stream
+
+$(BUILD)/test_dsd_stream: test_dsd_stream.c $(ROOT)/src/system/decode/dsd.c $(ROOT)/src/system/decode/dsd.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_dsd_stream.c $(ROOT)/src/system/decode/dsd.c $(LDFLAGS) $(LDLIBS)
 
 # Tag reading, format sniffing, streaming Ogg comments and FLAC/Ogg ID3 skipping
 # across real containers and V1 tagdate rules. Plain C, no external codec libs.
@@ -1087,6 +1098,33 @@ UI_SRC = $(ROOT)/tests/ui/test_main_menu.c $(ROOT)/src/gui/shell/main_menu.c \
 UI_LVGL_SRC = $(shell find $(ROOT)/lvgl/src -name '*.c' 2>/dev/null)
 UI_LVGL_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
 
+# Power feedback: real WAV/FLAC/MP3 decoding, safe PCM and independent saved
+# choices. The audio sink is a recorder; no ALSA or downloaded media is used.
+.PHONY: powersound powersound-ui
+powersound: $(BUILD)/test_powersound
+	python3 run_powersound_tests.py $(BUILD)/test_powersound
+
+$(BUILD)/test_powersound: test_powersound.c $(ROOT)/src/system/audio/powersound.c \
+                          $(ROOT)/src/system/audio/powersound.h $(ROOT)/src/system/core/config.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ test_powersound.c $(ROOT)/src/system/audio/powersound.c \
+		$(ROOT)/src/system/core/config.c $(LDFLAGS) $(LDLIBS)
+
+POWERSOUND_UI_SRC = $(ROOT)/tests/ui/test_powersound.c $(ROOT)/src/gui/settings/powersettings.c \
+                    $(ROOT)/src/gui/settings/powersoundfilepage.c $(ROOT)/src/system/audio/powersound.c \
+                    $(ROOT)/src/gui/shell/settingsrow.c $(ROOT)/src/gui/shell/popover.c \
+                    $(ROOT)/src/gui/shell/theme.c $(ROOT)/src/gui/shell/icons.c \
+                    $(ROOT)/src/gui/board_profile.c $(ROOT)/src/system/core/config.c \
+                    $(ROOT)/src/system/core/lang.c $(ROOT)/tests/ui/glassbg_stub.c
+POWERSOUND_UI_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(POWERSOUND_UI_SRC)) \
+                    $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
+powersound-ui: $(BUILD)/test_powersound_ui
+	$(BUILD)/test_powersound_ui ../../sonix-packer/assets/V1/usr/resource/sonix/language
+
+$(BUILD)/test_powersound_ui: $(POWERSOUND_UI_OBJ)
+	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+-include $(POWERSOUND_UI_OBJ:.o=.d)
+
 # The real power/charger display transitions with fake sysfs and time. Covers
 # saved 100% brightness, both wake paths, true-zero off and the PWM endpoint.
 .PHONY: power-display
@@ -1297,7 +1335,7 @@ CHARGE_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(CHARGE_SRC)) \
              $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
 
 # The LRCLIB results list, preview and Apply flow on the 240x320 panel across
-# all eleven shipped languages and all five V1 palettes.
+# all twelve shipped languages and all five V1 palettes.
 LYRICSEARCH_SRC = $(ROOT)/tests/ui/test_lyricsearch.c \
                   $(ROOT)/src/gui/nowplaying/lyricsearch.c \
                   $(ROOT)/src/gui/shell/settingsrow.c \
@@ -1664,7 +1702,7 @@ $(BUILD)/test_stockkeys_ui: $(ROOT)/build_gen/streamkeys_key.h $(STOCKKEYS_UI_OB
 
 .PHONY: ui
 ui: wifitransfer-ui batteryprofile-ui sdhealth-ui sdhealth-keys musictiles
-ui: $(BUILD)/test_sleeve_hold
+ui: $(BUILD)/test_ytmusic_pages $(BUILD)/test_sleeve_hold
 ui: $(BUILD)/test_browser_grid $(BUILD)/test_qobuzgenregrid $(BUILD)/test_main_menu $(BUILD)/test_screensaver $(BUILD)/test_tools_pages $(BUILD)/test_wifi_pages $(BUILD)/test_chargescreen $(BUILD)/test_power_display $(BUILD)/test_touch_wake $(BUILD)/test_lyricsearch $(BUILD)/test_games $(BUILD)/test_peq_profiles $(BUILD)/test_quickpanel_layout $(BUILD)/test_bootlogo $(BUILD)/test_btreceiversession $(BUILD)/test_home_swipe $(BUILD)/test_switcher_scroll $(BUILD)/test_corners $(BUILD)/test_playbutton $(BUILD)/test_musicsettings_rows $(BUILD)/test_albumgrid_ui $(BUILD)/test_stats $(BUILD)/test_volume_overlay $(BUILD)/test_playerdeck $(BUILD)/test_vinylayout $(BUILD)/test_stickerlayout $(BUILD)/test_waveform_overlay $(BUILD)/test_hiresbadge_ui $(BUILD)/test_statusbar_ui $(BUILD)/test_stockkeys_ui $(BUILD)/test_tidal_pages $(BUILD)/test_tidal_playlist_add $(BUILD)/test_soundcloud_pages $(BUILD)/test_qobuz_pages $(BUILD)/test_jellyfin_pages $(BUILD)/test_fwupdate $(BUILD)/test_ota_auto $(BUILD)/test_system_devmode $(BUILD)/test_liquidglass $(BUILD)/test_coverflow_glass $(BUILD)/test_search_page
 	$(BUILD)/test_sleeve_hold ../../sonix-packer/assets/V1/usr/resource/sonix/language
 	$(BUILD)/test_qobuzgenregrid
@@ -1709,6 +1747,7 @@ ui: $(BUILD)/test_browser_grid $(BUILD)/test_qobuzgenregrid $(BUILD)/test_main_m
 	$(BUILD)/test_tidal_playlist_add ../../sonix-packer/assets/V1/usr/resource/sonix/language
 	$(BUILD)/test_soundcloud_pages ../../sonix-packer/assets/V1/usr/resource/sonix/language
 	$(BUILD)/test_qobuz_pages ../../sonix-packer/assets/V1/usr/resource/sonix/language
+	$(BUILD)/test_ytmusic_pages ../../sonix-packer/assets/V1/usr/resource/sonix/language
 	$(BUILD)/test_jellyfin_pages ../../sonix-packer/assets/V1/usr/resource/sonix/language
 	$(BUILD)/test_fwupdate
 	$(BUILD)/test_ota_auto
@@ -1746,6 +1785,36 @@ $(BUILD)/test_wifitransfer_ui: $(WIFITRANSFER_UI_OBJ)
 $(BUILD)/test_tidal_pages: $(TIDALPAGE_OBJ)
 	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
+# The YouTube Music home page: the same tiled grid as Qobuz's, with tiles in the
+# order the arrangement page left them. The client under the page is a stub, as
+# the others are; the page and the shell are the real ones.
+YTMUSICPAGE_SRC = $(ROOT)/tests/ui/test_ytmusic_pages.c \
+                     $(ROOT)/src/gui/streaming/ytmusicpage.c \
+                     $(ROOT)/src/gui/streaming/soundcloud_icon.c \
+                     $(ROOT)/src/gui/streaming/jellyfin_icon.c \
+                     $(ROOT)/src/gui/shell/settingsrow.c \
+                     $(ROOT)/src/gui/shell/gridpage.c $(ROOT)/src/gui/shell/glassicons.c \
+                     $(ROOT)/src/gui/shell/keyboard.c \
+                     $(ROOT)/src/gui/shell/popover.c \
+                     $(ROOT)/src/gui/shell/spinner.c \
+                     $(ROOT)/src/gui/shell/theme.c \
+                     $(ROOT)/src/gui/shell/icons.c \
+                     $(ROOT)/src/gui/board_profile.c \
+                     $(ROOT)/src/system/input/kblayout.c \
+                     $(ROOT)/src/system/core/config.c \
+                     $(ROOT)/src/system/core/lang.c \
+                     $(ROOT)/src/system/core/utils.c $(ROOT)/tests/ui/glassbg_stub.c
+YTMUSICPAGE_OBJ = $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(YTMUSICPAGE_SRC)) \
+                     $(patsubst $(ROOT)/%.c,$(BUILD)/ui/%.o,$(UI_LVGL_SRC))
+
+.PHONY: ytmusic-ui
+ytmusic-ui: $(BUILD)/test_ytmusic_pages
+	$(BUILD)/test_ytmusic_pages ../../sonix-packer/assets/V1/usr/resource/sonix/language
+
+$(BUILD)/test_ytmusic_pages: $(YTMUSICPAGE_OBJ)
+	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+-include $(YTMUSICPAGE_OBJ:.o=.d)
+
 $(BUILD)/ui/src/gui/library/playlistpage.o: UI_CFLAGS += -Wno-missing-field-initializers -Wno-error=format-truncation
 
 $(BUILD)/test_tidal_playlist_add: $(TIDALPLADD_OBJ)
@@ -1756,6 +1825,11 @@ $(BUILD)/test_tidal_playlist_add: $(TIDALPLADD_OBJ)
 # snprintf() cuts them short where they are not. That stays a warning for this
 # one object, as it does for the tag and cover tests above.
 $(BUILD)/ui/src/gui/streaming/tidalpage.o: UI_CFLAGS += -Wno-error=format-truncation
+
+# ytmusicpage.c carries the same snprintf()-may-truncate warnings as Tidal's
+# search code, partial popover_item_t initializers, and LVGL calls the 9.6
+# headers mark deprecated; all three are warnings in the firmware build too.
+$(BUILD)/ui/src/gui/streaming/ytmusicpage.o: UI_CFLAGS += -Wno-error=format-truncation -Wno-error=missing-field-initializers -Wno-error=deprecated-declarations
 
 $(BUILD)/test_lyricsearch: $(LYRICSEARCH_OBJ)
 	$(CC) -o $@ $^ $(LDFLAGS) $(LDLIBS)
@@ -1860,7 +1934,7 @@ $(BUILD)/test_ota_auto: $(OTAAUTO_UI_OBJ)
 
 # Settings -> System -> Developer mode toggle: real systempage.c + settings.c
 # on the V1 LVGL layout, covering toggle persistence, Developer options row
-# visibility, scroll clamping, 5-tap sync and all 11 shipped languages.
+# visibility, scroll clamping, 5-tap sync and all 12 shipped languages.
 SYSTEM_DEVMODE_UI_SRC = $(ROOT)/tests/ui/test_system_devmode.c \
                         $(ROOT)/src/gui/settings/systempage.c \
                         $(ROOT)/src/gui/settings/settings.c \

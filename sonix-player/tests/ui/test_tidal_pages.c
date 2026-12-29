@@ -1110,9 +1110,9 @@ static void check_strings(const char *language_dir) {
 		languages++;
 	}
 	closedir(dir);
-	// The eleven this firmware ships. A twelfth added to the folder is meant to
+	// The twelve this firmware ships. A thirteenth added to the folder is meant to
 	// make this fail, so its texts get checked the same way.
-	assert(languages == 12);
+	assert(languages == 13);
 	assert(lang_set("English"));
 }
 
