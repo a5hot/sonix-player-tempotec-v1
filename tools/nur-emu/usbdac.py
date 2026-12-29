@@ -95,14 +95,12 @@ def main():
     def slow(e,dac,shot):
         dac.fault('60 0 0 0'); dac.plug(); report('DAC that answers slowly',longest_gap(e,12)); shot('after')
     def unpause(e,dac,shot):
-        dac.plug(); time.sleep(1); play_first_track(e); shot('playing')
-        e.key('play'); time.sleep(6.5); shot('paused'); dac.fault(SILENT); e.key('play',wait=.1)
-        n=len(e.times); began=time.time()
-        while time.time()-began<240 and e.alive():
-            e.key('vol_up',wait=.2); e.key('vol_down',wait=.2)
-            if len(e.times)>n+6 and time.time()-began>12: break
-        t=[began]+[x for x in e.times if x>began]+[time.time()]
-        report('play pressed, DAC stopped answering',max(b-c for c,b in zip(t,t[1:]))); shot('after')
+        dac.plug(); time.sleep(5); play_first_track(e); shot('playing')
+        if 'playing' not in e.log(): print('NOT PLAYING'); bad.append('no track')
+        e.key('play'); time.sleep(6.5); shot('paused') # past PAUSED_DEVICE_CLOSE_MS
+        for _ in range(4): e.tap(22,48)
+        shot('home'); dac.fault(SILENT); e.key('play',wait=.1)
+        report('play pressed, DAC stopped answering',longest_gap(e,14)); shot('after')
     scene('boot',None); scene('healthy',healthy); scene('silent',silent); scene('slow',slow); scene('unpause',unpause)
     sys.exit(bool(bad))
 if __name__=='__main__': main()

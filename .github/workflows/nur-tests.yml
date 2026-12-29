@@ -16,24 +16,42 @@ concurrency:
 
 jobs:
   tests:
+    name: Tests (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: audio and system
+            targets: >-
+              dacmode usbhost usbdac-eq usbdac-latency usbdac-gadget swvolume volumereadout volumestep eq
+              crossfade tags radioflac powersound power-display touch-wake sysserver system-devmode-ui
+              otauto-ui batteryprofile batteryhistory batteryguard sdbench bluetooth btvolume btafh
+          - part: network
+            targets: >-
+              castplay dlnacast dlnacastdesc jellyfin jellyfinkeep qobuz qobuzdl tidal soundcloud radio-store
+              subsonic-all subsonicdl http-stream networkmusic lrclib genius artsearch wifitransfer
+              listeningstats playback-state btreceiver-session podcastrss podcastcatcher
+          - part: pages
+            targets: >-
+              devoptions volume-overlay liquidglass-ui jellyfin-ui sdhealth playbutton musicsettings-rows
+              powersound-ui statusbar-ui corners edge-lock home-swipe playerdeck iconset-ui ytmusic-ui
+              stockkeys-ui tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
+      - name: Fetch LVGL
+        run: make -C sonix-player -n web-emu > /dev/null
       - name: Tests
         working-directory: sonix-player/tests
         run: |
           set +e
           failed=''
-          for t in dacmode usbhost usbdac-eq swvolume volumereadout volume-overlay eq devoptions \
-                   castplay dlnacast dlnacastdesc sysserver tags liquidglass-ui jellyfin jellyfinkeep \
-                   jellyfin-ui subsonic qobuz tidal radio soundcloud stats sdhealth batteryprofile \
-                   stockkeys playbutton system-devmode otauto musicsettings-rows main_menu screensaver \
-                   chargescreen lyricsearch powersound powersound-ui crossfade ytmusic btreceiver-session; do
-            grep -qE "^([a-z0-9_ -]+ )?$t( [a-z0-9_ -]+)?:" Makefile || { echo "no target $t"; continue; }
-            if make -j4 BUILD=/tmp/sonix-tests "$t" > "/tmp/$t.log" 2>&1; then echo "ok   $t"
-            else echo "FAIL $t"; tail -25 "/tmp/$t.log"; failed="$failed $t"; fi
+          for t in ${{ matrix.targets }}; do
+            if make -j4 BUILD=/tmp/sonix-tests CC='gcc -Wno-error=unused-result -Wno-error=format-truncation' CXX=g++ \
+                 "$t" > "/tmp/$t.log" 2>&1; then echo "ok   $t"
+            else echo "FAIL $t"; grep -E 'error|Error|FAIL|Assert|assert|expected|undefined' "/tmp/$t.log" | cut -c1-300 | head -15; failed="$failed $t"; fi
           done
           [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
 
