@@ -121,6 +121,11 @@ int main(void) {
 		} else if (strcmp(line, "stop") == 0) {
 			dlna_cast_stop();
 			puts("STOP");
+		} else if (strcmp(line, "power") == 0) {
+			printf("POWER %d\n", dlna_cast_selected_power());
+		} else if (strncmp(line, "switch ", 7) == 0) {
+			dlna_cast_switch_selected(line[7] == '1');
+			puts("SWITCH");
 		} else if (strcmp(line, "status") == 0) {
 			char status[200];
 			dlna_cast_status(status, sizeof(status));

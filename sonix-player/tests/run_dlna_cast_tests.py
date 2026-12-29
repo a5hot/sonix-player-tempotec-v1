@@ -77,7 +77,9 @@ DEVICE_XML = f"""<?xml version="1.0"?>
 SELF_DEVICE_XML = DEVICE_XML.replace(RENDERER_NAME, SELF_RENDERER_NAME).replace(
     "uuid:sonix-test-renderer", f"uuid:{SELF_UUID}")
 SAME_NAME_DEVICE_XML = DEVICE_XML.replace(RENDERER_NAME, SAME_NAME_RENDERER).replace(
-    "uuid:sonix-test-renderer", "uuid:sonix-same-name-renderer")
+    "uuid:sonix-test-renderer", "uuid:sonix-same-name-renderer").replace(
+    # This one is also a receiver that can be switched on and off.
+    "<manufacturer>Sonix<", "<DMH:X_WebAPIPort>PORT</DMH:X_WebAPIPort><manufacturer>Denon<")
 
 
 def envelope(body):
@@ -98,6 +100,8 @@ class FakeRenderer:
         self.actions = []  # every SOAPAction the player sent, in order
         self.requested_paths = []
         self.current_uri = None
+        self.power = "ON"
+        self.waking = 0  # how many more times it says standby after PowerOn
         self.metadata = None
         self.protocol_info_asked = 0
         self.httpd = None
@@ -131,7 +135,25 @@ class FakeRenderer:
                 elif self.path == "/self.xml":
                     self.reply(SELF_DEVICE_XML)
                 elif self.path == "/same-name.xml":
-                    self.reply(SAME_NAME_DEVICE_XML)
+                    self.reply(SAME_NAME_DEVICE_XML.replace("PORT", str(renderer.httpd.server_address[1])))
+                elif self.path == "/goform/formMainZone_MainZoneXmlStatusLite.xml":
+                    with renderer.lock:
+                        if renderer.waking:
+                            renderer.waking -= 1
+                            renderer.power = "STANDBY" if renderer.waking else "ON"
+                        power = renderer.power
+                    self.reply('<?xml version="1.0" encoding="utf-8" ?><item>'
+                               f"<Power><value>{power}</value></Power>"
+                               "<Mute><value>off</value></Mute></item>")
+                elif self.path.startswith("/goform/formiPhoneAppPower.xml?1+Power"):
+                    with renderer.lock:
+                        command = self.path.split("+")[1]
+                        renderer.actions.append(command)
+                        if command == "PowerOn":
+                            renderer.waking = 4
+                        else:
+                            renderer.power = "STANDBY"
+                    self.reply("")
                 else:
                     self.reply("", status=404)
 
@@ -582,6 +604,57 @@ class CastTests(unittest.TestCase):
         self.driver.wait_for_status(lambda s: s.startswith("Stopped"))
         response, _ = self.fetch(url)
         self.assertEqual(response.status, 404)
+
+    def test_a_receiver_in_standby_is_switched_on_first(self):
+        names = self.targets()
+        self.driver.send(f"select {names.index(SAME_NAME_RENDERER)}")
+        self.driver.expect("SELECT")
+        with self.renderer.lock:
+            self.renderer.power = "STANDBY"
+            self.renderer.actions.clear()
+        self.driver.send(f"cast {self.path('.mp3')}")
+        self.driver.expect("CAST")
+        self.driver.wait_for_status(lambda s: s.startswith("Playing on "))
+        with self.renderer.lock:
+            actions = [a for a in self.renderer.actions if a != "GetProtocolInfo"]
+            self.assertEqual(self.renderer.power, "ON", "the track was sent before the receiver was up")
+        self.assertEqual(actions, ["PowerOn", "SetAVTransportURI", "Play"])
+
+        # One that is on already is sent the track and nothing else.
+        self.driver.send(f"cast {self.path('.mp3')}")
+        self.driver.expect("CAST")
+        self.driver.wait_for_status(lambda s: s.startswith("Playing on "))
+        with self.renderer.lock:
+            self.assertEqual(self.renderer.actions.count("PowerOn"), 1)
+
+        # And off again from the page.
+        self.power("1")
+        self.driver.send("switch 0")
+        self.driver.expect("SWITCH")
+        self.power("0")
+        with self.renderer.lock:
+            self.assertEqual(self.renderer.actions[-1], "PowerStandby")
+        self.driver.send("switch 1")
+        self.driver.expect("SWITCH")
+        self.power("1")
+
+    def test_only_a_receiver_has_a_power_switch(self):
+        self.driver.send(f"select {self.index}")
+        self.driver.expect("SELECT")
+        for _ in range(3):
+            self.driver.send("power")
+            self.assertEqual(self.driver.expect("POWER"), "-1")
+            time.sleep(0.1)
+
+    def power(self, wanted, timeout=8):
+        deadline = time.time() + timeout
+        while True:
+            self.driver.send("power")
+            seen = self.driver.expect("POWER")
+            if seen == wanted:
+                return
+            self.assertLess(time.time(), deadline, f"power stayed {seen}")
+            time.sleep(0.1)
 
     def test_a_track_that_is_not_there_says_so(self):
         self.driver.send(f"select {self.index}")

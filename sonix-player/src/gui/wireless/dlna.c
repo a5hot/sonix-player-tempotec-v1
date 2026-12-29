@@ -56,6 +56,7 @@ static lv_obj_t *cast_rows[DLNA_CAST_MAX_TARGETS];
 static lv_obj_t *cast_row_labels[DLNA_CAST_MAX_TARGETS];
 static lv_obj_t *cast_play_row;
 static lv_obj_t *cast_stop_row;
+static lv_obj_t *cast_power_row;
 static lv_obj_t *cast_albums_switch;
 static lv_timer_t *page_timer;
 
@@ -386,8 +387,8 @@ static void cast_layer_show(void) {
 	if (!cast_layer) {
 		return;
 	}
-	refresh_cast_controls();
 	lv_obj_set_hidden(cast_layer, false);
+	refresh_cast_controls();
 	lv_obj_move_foreground(cast_layer);
 	back_btn_force_hidden(true);
 }
@@ -453,6 +454,14 @@ static void cast_stop_cb(lv_event_t *e) {
 	refresh_cast_controls();
 }
 
+static void cast_power_cb(lv_event_t *e) {
+	(void)e;
+	bool on = dlna_cast_selected_power() != DLNA_CAST_POWER_ON;
+	if (!on && castplay_active()) castplay_stop();
+	dlna_cast_switch_selected(on);
+	refresh_cast_controls();
+}
+
 static void cast_albums_cb(lv_event_t *e) {
 	(void)e;
 	castplay_set_enabled(lv_obj_has_state(cast_albums_switch, LV_STATE_CHECKED));
@@ -505,6 +514,17 @@ static void refresh_cast_controls(void) {
 	if (casting) show(cast_stop_row);
 	else if (selected >= 0 && selected < count && status[0] && strncmp(status, "Playing on ", 11) == 0) show(cast_stop_row);
 	else hide(cast_stop_row);
+
+	// Only for a receiver that can be switched, and only while it is looked at:
+	// each call keeps asking it.
+	bool looked_at = cast_layer && !lv_obj_is_hidden(cast_layer) && lv_screen_active() == dlna_screen;
+	dlna_cast_power_t power = looked_at && wifi_is_connected() ? dlna_cast_selected_power() : DLNA_CAST_POWER_UNKNOWN;
+	if (power == DLNA_CAST_POWER_UNKNOWN) hide(cast_power_row);
+	else {
+		lv_label_set_text(settingsrow_name_label(cast_power_row),
+						  tr(power == DLNA_CAST_POWER_ON ? "cast_power_off" : "cast_power_on"));
+		show(cast_power_row);
+	}
 }
 
 static void build_cast_layer(gui_config_t *cfg) {
@@ -560,8 +580,10 @@ static void build_cast_layer(gui_config_t *cfg) {
 	}
 	cast_play_row = settingsrow_action(box, "cast_current", cast_play_cb, NULL);
 	cast_stop_row = settingsrow_action(box, "cast_stop", cast_stop_cb, NULL);
+	cast_power_row = settingsrow_action(box, "cast_power_off", cast_power_cb, NULL);
 	hide(cast_play_row);
 	hide(cast_stop_row);
+	hide(cast_power_row);
 	settingsrow_toggle(box, "cast_albums", &cast_albums_switch, cast_albums_cb);
 	dlna_cast_set_cover_loader(load_cover);
 

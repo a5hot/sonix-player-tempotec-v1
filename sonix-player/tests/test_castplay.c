@@ -19,6 +19,8 @@ static struct {
 	dlna_cast_state_t state;
 	int position, duration, volume;
 	char uri[256], next[256];
+	bool switchable, off;
+	int wakes;
 	int loads, nexts, plays, pauses, stops, seeks, last_seek, volumes, withdrawn;
 	char title[256];
 } r;
@@ -122,6 +124,16 @@ bool dlna_cast_set_volume(const dlna_cast_renderer_t *t, int percent) {
 	r.volumes++;
 	pthread_mutex_unlock(&rlock);
 	return true;
+}
+dlna_cast_power_t dlna_cast_get_power(const dlna_cast_renderer_t *t) {
+	(void)t;
+	return LOCKED(!r.switchable ? DLNA_CAST_POWER_UNKNOWN : r.off ? DLNA_CAST_POWER_OFF : DLNA_CAST_POWER_ON);
+}
+void dlna_cast_wake(const dlna_cast_renderer_t *t) {
+	(void)t;
+	pthread_mutex_lock(&rlock);
+	if (r.switchable && r.off) r.off = false, r.wakes++;
+	pthread_mutex_unlock(&rlock);
 }
 void dlna_cast_withdraw(void) { (void)LOCKED(r.withdrawn++); }
 
@@ -335,6 +347,52 @@ static void test_remembers_the_renderer(void) {
 	assert(!castplay_can_start() && !castplay_start("/1.flac", NULL, 0) && !castplay_active());
 }
 
+static void switch_off(void) {
+	pthread_mutex_lock(&rlock);
+	r.switchable = r.off = true;
+	r.state = DLNA_CAST_STOPPED;
+	pthread_mutex_unlock(&rlock);
+}
+
+// A receiver that can be switched: play wakes it, an album going on does not.
+static void test_receiver_power(void) {
+	begin(0);
+	castplay_stop();
+	assert(next_event() == CASTPLAY_EVENT_ENDED);
+	switch_off();
+	assert(castplay_start("/1.flac", NULL, 0));
+	assert(next_event() == CASTPLAY_EVENT_STARTED && LOCKED(r.wakes) == 1);
+
+	// Switched off while paused: play wakes it and sends the track again.
+	put(DLNA_CAST_PLAYING, 60);
+	WAIT(({ double at = 0; castplay_state(&at, NULL); at >= 60; }));
+	assert(castplay_toggle());
+	WAIT(LOCKED(r.pauses) == 1);
+	int loads = LOCKED(r.loads);
+	switch_off();
+	assert(castplay_toggle());
+	WAIT(LOCKED(r.wakes) == 2 && LOCKED(r.loads) == loads + 1);
+
+	// A track picked by hand wakes it too.
+	nap(100);
+	switch_off();
+	assert(play("/2.flac"));
+	WAIT(LOCKED(r.wakes) == 3 && strstr(r.uri, "/2.flac"));
+
+	// Switched off as a track ended: the next one leaves it off.
+	nap(100);
+	put(DLNA_CAST_PLAYING, 198);
+	nap(100);
+	switch_off();
+	castplay_event_t e = next_event();
+	if (e == CASTPLAY_EVENT_WANT_NEXT) e = next_event();
+	assert(e == CASTPLAY_EVENT_FINISHED);
+	assert(play("/3.flac"));
+	castplay_settle();
+	assert(next_event() == CASTPLAY_EVENT_ENDED && strcmp(castplay_message(), "cast_turned_off") == 0);
+	assert(LOCKED(r.wakes) == 3 && LOCKED(r.off) && !strstr(r.uri, "/3.flac"));
+}
+
 int main(void) {
 	test_goes_on_by_itself();
 	test_queue_changed_its_mind();
@@ -345,6 +403,7 @@ int main(void) {
 	test_volume();
 	test_endings();
 	test_remembers_the_renderer();
+	test_receiver_power();
 	puts("castplay: ok");
 	return 0;
 }

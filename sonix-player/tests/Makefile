@@ -525,7 +525,7 @@ $(BUILD)/test_dlna_cast: $(DLNACAST_SRC) $(ROOT)/src/system/remote/dlna_cast.h \
                          $(ROOT)/src/system/remote/dlna.h $(ROOT)/src/system/decode/decode.h \
                          $(ROOT)/src/system/net/http.h $(ROOT)/src/system/net/wifi.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -DDLNA_UUID_PATH='"$(DLNACAST_TEST_UUID)"' \
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DDLNA_UUID_PATH='"$(DLNACAST_TEST_UUID)"' -DCAST_WAKE_POLL_MS=50 \
 		-o $@ $(DLNACAST_SRC) $(LDFLAGS) $(LDLIBS)
 
 # Bluetooth's real A2DP-direction decision, startup wait policy and D-Bus

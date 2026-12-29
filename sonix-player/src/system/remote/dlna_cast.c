@@ -306,6 +306,19 @@ static char *renderer_device(const char *xml) {
 	return NULL;
 }
 
+// Older models name no port and answer on the web's own.
+static void set_power_url(const char *maker, const char *port, const char *location, dlna_cast_renderer_t *out) {
+	out->power_url[0] = '\0';
+	if (!strcasestr(maker, "denon") && !strcasestr(maker, "marantz")) return;
+	if (strncasecmp(location, "http://", 7) != 0) return;
+	const char *host = location + 7;
+	int length = (int)strcspn(host, ":/");
+	int number = atoi(port);
+	if (length == 0 || length > 64) return;
+	snprintf(out->power_url, sizeof(out->power_url), "http://%.*s:%d", length, host,
+			 number > 0 && number < 65536 ? number : 80);
+}
+
 bool dlna_cast_parse_description(const char *xml, const char *location, dlna_cast_renderer_t *out) {
 	if (!xml || !location || !out) return false;
 	char *dev = renderer_device(xml);
@@ -358,7 +371,13 @@ bool dlna_cast_parse_description(const char *xml, const char *location, dlna_cas
 		if (control[0] && manager[0] && rendering[0]) break;
 		svc = svc_end + 10;
 	}
+	// The maker and the port are the renderer's own, or the root device's: these
+	// receivers put them in either.
+	char maker[64] = "", port[8] = "";
+	if (!xml_value(dev, "manufacturer", maker, sizeof(maker))) xml_value(xml, "manufacturer", maker, sizeof(maker));
+	if (!xml_value(dev, "DMH:X_WebAPIPort", port, sizeof(port))) xml_value(xml, "DMH:X_WebAPIPort", port, sizeof(port));
 	free(dev);
+	set_power_url(maker, port, location, out);
 	if (!control[0] || !resolve_url(location, control, out->control_url, sizeof(out->control_url))) return false;
 	// ConnectionManager is optional: a renderer without one is cast to all the
 	// same, on the format's preferred spelling.
@@ -1233,6 +1252,7 @@ static void *cast_worker(void *arg) {
 	dlna_cast_renderer_t target;
 	if (!dlna_cast_selected_renderer(&target)) { set_message("Choose a DLNA renderer first"); goto done; }
 	set_message("Connecting to renderer…");
+	dlna_cast_wake(&target);
 	char uri[URL_MAX];
 	const char *error = offer_track(&target, path, NULL, NULL, "SetAVTransportURI", "Current", uri, sizeof(uri));
 	if (error) { set_message(error); goto done; }
@@ -1243,6 +1263,132 @@ static void *cast_worker(void *arg) {
 done:
 	pthread_mutex_lock(&cast_lock); casting = false; pthread_mutex_unlock(&cast_lock);
 	return NULL;
+}
+
+// ---------------------------------------------------------------------------
+// A Denon or Marantz receiver's power
+// ---------------------------------------------------------------------------
+
+#ifndef CAST_WAKE_POLL_MS
+#define CAST_WAKE_POLL_MS 500
+#endif
+#define CAST_WAKE_POLLS 24 // twelve seconds: these take three to six
+#define POWER_REFRESH_SECS 3
+
+static dlna_cast_power_t power_seen = DLNA_CAST_POWER_UNKNOWN;
+static char power_seen_of[96]; // whose it is
+static bool power_busy;
+static unsigned power_serial; // the newest job: an older one has nothing left to say
+static time_t power_asked;
+
+static void power_nap(int ms) { nanosleep(&(struct timespec){ms / 1000, ms % 1000 * 1000000L}, NULL); }
+
+static bool power_request(const dlna_cast_renderer_t *renderer, const char *path, char **response) {
+	char url[256];
+	snprintf(url, sizeof(url), "%s/goform/%s", renderer->power_url, path);
+	http_req_t req = {.method = "GET", .allow_empty_body = true};
+	int status = 0;
+	char *received = NULL;
+	bool ok = http_request(url, &req, &received, NULL, 16 * 1024, 3, &status) && status >= 200 && status < 300;
+	if (ok && response) *response = received;
+	else free(received);
+	return ok;
+}
+
+dlna_cast_power_t dlna_cast_get_power(const dlna_cast_renderer_t *renderer) {
+	char *response = NULL, power[96] = "", value[16] = "";
+	if (!renderer->power_url[0] || !power_request(renderer, "formMainZone_MainZoneXmlStatusLite.xml", &response) || !response) {
+		return DLNA_CAST_POWER_UNKNOWN;
+	}
+	// <Power><value>ON</value></Power>; "OFF" or "STANDBY", by the model.
+	bool known = xml_value(response, "Power", power, sizeof(power)) && xml_value(power, "value", value, sizeof(value)) && value[0];
+	free(response);
+	return !known ? DLNA_CAST_POWER_UNKNOWN : strcasecmp(value, "ON") == 0 ? DLNA_CAST_POWER_ON : DLNA_CAST_POWER_OFF;
+}
+
+bool dlna_cast_set_power(const dlna_cast_renderer_t *renderer, bool on) {
+	return renderer->power_url[0] &&
+		   power_request(renderer, on ? "formiPhoneAppPower.xml?1+PowerOn" : "formiPhoneAppPower.xml?1+PowerStandby", NULL);
+}
+
+void dlna_cast_wake(const dlna_cast_renderer_t *renderer) {
+	if (dlna_cast_get_power(renderer) != DLNA_CAST_POWER_OFF) return;
+	fprintf(stderr, "dlna cast: %s is in standby; switching it on\n", renderer->name);
+	if (!dlna_cast_set_power(renderer, true)) return;
+	for (int i = 0; i < CAST_WAKE_POLLS; i++) {
+		power_nap(CAST_WAKE_POLL_MS);
+		if (dlna_cast_get_power(renderer) == DLNA_CAST_POWER_ON) break;
+	}
+	// It says so a moment before it listens to the next command.
+	power_nap(2 * CAST_WAKE_POLL_MS);
+}
+
+typedef struct {
+	dlna_cast_renderer_t target;
+	int wanted; // 1 on, 0 off, -1 only ask
+	unsigned serial;
+} power_job_t;
+
+static void *power_worker(void *arg) {
+	power_job_t *job = arg;
+	if (job->wanted == 1) dlna_cast_wake(&job->target);
+	bool done = job->wanted != 0 || dlna_cast_set_power(&job->target, false);
+	dlna_cast_power_t now = dlna_cast_get_power(&job->target);
+	// Going to standby takes it a second or two, and until then it says "on".
+	for (int i = 0; job->wanted == 0 && done && now == DLNA_CAST_POWER_ON && i < CAST_WAKE_POLLS / 2; i++) {
+		power_nap(CAST_WAKE_POLL_MS);
+		now = dlna_cast_get_power(&job->target);
+	}
+	pthread_mutex_lock(&cast_lock);
+	if (job->serial == power_serial) {
+		power_seen = now;
+		snprintf(power_seen_of, sizeof(power_seen_of), "%s", job->target.power_url);
+		power_asked = time(NULL);
+		power_busy = false;
+	}
+	pthread_mutex_unlock(&cast_lock);
+	free(job);
+	return NULL;
+}
+
+// With the lock held.
+static void start_power_job(const dlna_cast_renderer_t *target, int wanted) {
+	power_job_t *job = malloc(sizeof(*job));
+	if (!job) return;
+	job->target = *target;
+	job->wanted = wanted;
+	job->serial = ++power_serial;
+	power_busy = true;
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, power_worker, job) == 0) pthread_detach(thread);
+	else {
+		power_busy = false;
+		free(job);
+	}
+}
+
+dlna_cast_power_t dlna_cast_selected_power(void) {
+	dlna_cast_power_t out = DLNA_CAST_POWER_UNKNOWN;
+	pthread_mutex_lock(&cast_lock);
+	if (selected_renderer >= 0 && selected_renderer < renderer_count && renderers[selected_renderer].power_url[0]) {
+		const dlna_cast_renderer_t *target = &renderers[selected_renderer];
+		bool same = strcmp(power_seen_of, target->power_url) == 0;
+		if (same) out = power_seen;
+		time_t age = time(NULL) - power_asked; // negative when the clock was set back
+		if (!power_busy && (!same || age < 0 || age >= POWER_REFRESH_SECS)) start_power_job(target, -1);
+	}
+	pthread_mutex_unlock(&cast_lock);
+	return out;
+}
+
+void dlna_cast_switch_selected(bool on) {
+	pthread_mutex_lock(&cast_lock);
+	if (selected_renderer >= 0 && selected_renderer < renderer_count && renderers[selected_renderer].power_url[0]) {
+		start_power_job(&renderers[selected_renderer], on ? 1 : 0);
+		power_seen = on ? DLNA_CAST_POWER_ON : DLNA_CAST_POWER_OFF; // shown at once; the worker corrects it
+		if (!on) cast_message[0] = '\0'; // no longer "Playing on"
+	}
+	pthread_mutex_unlock(&cast_lock);
 }
 
 bool dlna_cast_selected_renderer(dlna_cast_renderer_t *out) {

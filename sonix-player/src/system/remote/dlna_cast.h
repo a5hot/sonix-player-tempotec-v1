@@ -27,6 +27,9 @@ typedef struct {
 	// RenderingControl, optional as well: the renderer's volume.
 	char rendering_url[DLNA_CAST_CONTROL_MAX];
 	char rendering_type[160];
+	// Denon and Marantz receivers: "http://host:port" of the web interface their
+	// own app switches them on and off with. Empty for everything else.
+	char power_url[96];
 } dlna_cast_renderer_t;
 
 // Parses a device description -- the body fetched from a LOCATION -- into a
@@ -51,6 +54,17 @@ void dlna_cast_select(int index);
 bool dlna_cast_play(const char *path);
 void dlna_cast_stop(void);
 void dlna_cast_status(char *out, size_t size);
+
+// The chosen receiver's power, for the page: known only for a renderer with a
+// power_url. Asking happens on a worker thread, so what is returned is what was
+// last heard; call it as often as the page is drawn.
+typedef enum {
+	DLNA_CAST_POWER_UNKNOWN = -1, // not that kind of renderer, or no answer
+	DLNA_CAST_POWER_OFF, // standby, with the network still listening
+	DLNA_CAST_POWER_ON,
+} dlna_cast_power_t;
+dlna_cast_power_t dlna_cast_selected_power(void);
+void dlna_cast_switch_selected(bool on);
 
 // ---------------------------------------------------------------------------
 // The pieces an album cast (castplay.c) is made of. Every call below talks to
@@ -81,6 +95,12 @@ bool dlna_cast_selected_renderer(dlna_cast_renderer_t *out);
 // Reads the description at `location` again and makes that renderer the chosen
 // one: how the last one used is found without a search.
 bool dlna_cast_open(const char *location, dlna_cast_renderer_t *out);
+
+dlna_cast_power_t dlna_cast_get_power(const dlna_cast_renderer_t *renderer);
+bool dlna_cast_set_power(const dlna_cast_renderer_t *renderer, bool on);
+// Switches a receiver in standby on and waits until it says it is. Returns at
+// once for one that is on, or that cannot be asked.
+void dlna_cast_wake(const dlna_cast_renderer_t *renderer);
 
 // Hands the renderer a track and starts it. `uri_out` gets the address it was
 // given, which is how it is recognised in dlna_cast_transport(). On failure

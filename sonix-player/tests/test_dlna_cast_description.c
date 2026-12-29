@@ -114,6 +114,8 @@ static const char DENON_XML[] =
 "<device>\n"
 "<deviceType>urn:schemas-denon-com:device:AiosDevice:1</deviceType>\n"
 "<friendlyName>Denon AVR root</friendlyName>\n"
+"<manufacturer>Denon</manufacturer>\n"
+"<DMH:X_WebAPIPort>8080</DMH:X_WebAPIPort>\n"
 "<UDN>uuid:denon-root</UDN>\n"
 "<serviceList>\n"
 "<service>\n"
@@ -230,6 +232,7 @@ int main(void) {
 	memset(&r, 0, sizeof(r));
 	expect_true("embedded renderer parses", dlna_cast_parse_description(DENON_XML, "http://192.168.0.105:60006/upnp/desc/aios_device/aios_device.xml", &r));
 	expect_str("embedded name", r.name, "Denon AVR-X2800H");
+	expect_str("receiver power", r.power_url, "http://192.168.0.105:8080");
 	expect_str("embedded control", r.control_url, "http://192.168.0.105:60006/AVTransport/control.xml");
 	expect_str("embedded service type", r.service_type, "urn:schemas-upnp-org:service:AVTransport:1");
 	expect_str("embedded manager", r.manager_url, "http://192.168.0.105:60006/ConnectionManager/control.xml");
@@ -242,6 +245,7 @@ int main(void) {
 	expect_str("relative name unescaped", r.name, "Denon & Friends AVR");
 	expect_str("relative control resolved", r.control_url, "http://192.168.0.105:60006/upnp/desc/aios_device/AVTransport/control.xml");
 	expect_str("no manager left over", r.manager_url, "");
+	expect_str("no maker, no power switch", r.power_url, "");
 
 	// No MediaRenderer in the file: reject rather than adopt the first device.
 	memset(&r, 0, sizeof(r));

@@ -52,6 +52,8 @@ static double track_start;
 static unsigned track_serial; // grows with every track sent here
 static bool load_wanted;
 static bool announced; // CASTPLAY_EVENT_STARTED was raised
+static bool advancing; // the queue is moving on by itself, nobody pressed anything
+static bool wake_wanted; // play was pressed: a receiver in standby is switched on for it
 static bool moved; // the renderer is already on this track, the queue not yet
 
 static char next_path[1024];
@@ -159,8 +161,27 @@ static void send_track(worker_t *w, loaded_t *now) {
 	tags = track_tags;
 	double start = position;
 	unsigned serial = track_serial;
+	bool by_hand = wake_wanted;
+	wake_wanted = false;
 	running = false;
 	pthread_mutex_unlock(&lock);
+
+	// Play switches a receiver on. The next track of an album does not: it was
+	// switched off between the two, and by somebody.
+	if (by_hand) dlna_cast_wake(&w->target);
+	else if (dlna_cast_get_power(&w->target) == DLNA_CAST_POWER_OFF) {
+		pthread_mutex_lock(&lock);
+		if (active && session == w->session && track_serial == serial) {
+			local_only_stop = true;
+			end_session("cast_turned_off");
+		}
+		pthread_mutex_unlock(&lock);
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	bool history = !active || session != w->session || track_serial != serial;
+	pthread_mutex_unlock(&lock);
+	if (history) return;
 
 	// A track still coming down from a server: its size is not final, and the
 	// size is the first thing a renderer is told.
@@ -214,7 +235,7 @@ static bool follow(worker_t *w, loaded_t *now, const dlna_cast_transport_t *t, u
 		dlna_cast_tags_t tags = next_tags;
 		set_track(path, &tags, t->position);
 		duration = t->duration;
-		moved = running = true;
+		moved = running = advancing = true;
 		raise_event(CASTPLAY_EVENT_FINISHED);
 		loaded_t next = {.serial = track_serial, .loaded = true, .started = true, .named = t->uri[0] != '\0', .since = at,
 						 .last_position = t->position};
@@ -258,6 +279,7 @@ static bool follow(worker_t *w, loaded_t *now, const dlna_cast_transport_t *t, u
 			bool finished = now->last_position < 0 || duration <= 0 || now->last_position >= duration - END_SLACK_SECS;
 			if (finished) {
 				set_status(CASTPLAY_STOPPED);
+				advancing = true;
 				raise_event(CASTPLAY_EVENT_FINISHED);
 			} else {
 				// Stopped at the renderer, halfway: the same as a pause here.
@@ -326,9 +348,14 @@ static void *worker(void *arg) {
 			volume_due = now_ms() + POLLS(4); // it may take a moment to say so
 		}
 		if (what == ASK_PLAY && (!now.loaded || now.serial != serial)) load = true;
+		// Switched off while paused: it has to be woken, and has forgotten the track.
+		if (what == ASK_PLAY && !load && dlna_cast_get_power(&w.target) == DLNA_CAST_POWER_OFF) load = true;
 		if (load) {
 			send_track(&w, &now);
 		} else if (what == ASK_PLAY) {
+			pthread_mutex_lock(&lock);
+			wake_wanted = false; // awake already
+			pthread_mutex_unlock(&lock);
 			dlna_cast_command(&w.target, "Play");
 		} else if (what == ASK_PAUSE && now.loaded && !dlna_cast_command(&w.target, "Pause")) {
 			// Pausing is optional too. Stopped, and sent again from here later.
@@ -441,8 +468,8 @@ bool castplay_start(const char *path, const dlna_cast_tags_t *tags, double start
 	snprintf(renderer_name, sizeof(renderer_name), "%s", w->target.name);
 	saved_location[0] = '\0';
 	set_track(path, tags, start);
-	load_wanted = true;
-	moved = false;
+	load_wanted = wake_wanted = true;
+	moved = advancing = false;
 	volume = volume_wanted = -1;
 	status = CASTPLAY_PLAYING;
 	set_position(start);
@@ -485,6 +512,7 @@ bool castplay_play(const char *path, const dlna_cast_tags_t *tags, double start)
 		moved = false;
 		set_track(path, tags, start);
 		load_wanted = true;
+		if (!advancing) wake_wanted = true;
 		status = CASTPLAY_PLAYING;
 		set_position(track_start);
 		pthread_cond_broadcast(&wake);
@@ -521,6 +549,7 @@ void castplay_offer_next(const char *path, const dlna_cast_tags_t *tags) {
 
 void castplay_settle(void) {
 	pthread_mutex_lock(&lock);
+	advancing = false;
 	if (active && moved) {
 		moved = false;
 		ask = ASK_STOP;
@@ -537,6 +566,7 @@ bool castplay_toggle(void) {
 		bool pause = status == CASTPLAY_PLAYING;
 		set_status(pause ? CASTPLAY_PAUSED : CASTPLAY_PLAYING);
 		ask = pause ? ASK_PAUSE : ASK_PLAY;
+		if (!pause) wake_wanted = true;
 		if (pause && load_wanted) {
 			load_wanted = false; // not sent yet: play will send it
 		}
