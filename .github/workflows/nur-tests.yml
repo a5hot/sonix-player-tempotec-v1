@@ -78,3 +78,25 @@ jobs:
           name: emulator-shots
           path: /tmp/shots
           if-no-files-found: ignore
+
+  receiver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
+      - name: Build the emulator
+        working-directory: sonix-player
+        run: make -j4 web-emu > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log; exit 1; }
+      - name: Cast to a receiver in standby
+        run: |
+          sudo ip link add wlan0 type dummy && sudo ip addr add 10.77.0.1/24 dev wlan0 && sudo ip link set wlan0 up
+          code=0
+          for l in English Armenian; do python3 tools/nur-emu/receiver.py /tmp/shots $l || code=1; done
+          exit $code
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: receiver-shots
+          path: /tmp/shots
+          if-no-files-found: ignore

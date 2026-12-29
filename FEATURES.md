@@ -109,9 +109,10 @@
   no setting behind.
 - **USB DAC line out** - a switch under Developer options, off by default, set
   with the DAC connected. While that one DAC is the output, the volume stays at
-  100 and EQ, MSEB, balance, mono, ReplayGain and crossfade are left out, so
-  the DAC gets the track as it is and sets the level itself. Unplugging brings
-  the volume and the effects back. A short message replaces the 48 kHz hint for
+  100 and every sound effect is left out (EQ, PEQ, MSEB, crossfeed, soundfield,
+  balance, mono, ReplayGain, Sound Check, crossfade), so the DAC gets the track
+  as it is and sets the level itself. The settings are not changed: unplugging
+  brings the volume and the effects back as they were. A short message replaces the 48 kHz hint for
   that DAC, and every other USB device behaves as before. A **Chord** DAC, the
   Mojo 2 among them, is recognised by itself: the first time it is connected the
   player asks whether to use it this way, and after a yes it does so on every

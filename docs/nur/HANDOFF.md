@@ -84,6 +84,9 @@ shows the freeze with a pretend DAC whose transfers time out after a second
 | A DAC that takes 60 ms per transfer | 15.6 s | 0.6 s |
 | Play after a pause, DAC gone silent | 134.3 s | 0.8 s |
 
+Offered upstream as PR #624 (branch `usb-silent-dac`), measured there on its own
+`main` with the same result.
+
 The restart is **not** explained. If it happens again: Developer options → Log
 to microSD, then read `.local/sonix_player.log`; a rising "rewrite N" there
 would point at the held USB role, which is written again every few seconds when
@@ -149,6 +152,10 @@ Places to tap: Music `62,73`, Settings `178,265`, back `22,48`; in Settings,
 Power `100,290`; on the playback screen, the artwork `120,95`. The first scan
 of a new card: `tap:62,73 tap:120,257 wait:1 tap:174,241 wait:4 tap:120,282`,
 then All tracks `62,100`.
+
+Two scenes run on every push and keep their pictures as artifacts:
+`usbdac.py` (a pretend USB DAC, silent, slow or a Mojo 2) and `receiver.py` (a
+pretend Denon in standby; needs a dummy `wlan0`, see its first lines).
 
 ## Tests
 Pass with 12 languages: stats, sdhealth, batteryprofile, stockkeys, playbutton,

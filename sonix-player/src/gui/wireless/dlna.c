@@ -542,8 +542,12 @@ static void build_cast_layer(gui_config_t *cfg) {
 	lv_obj_t *heading = lv_label_create(cast_layer);
 	lv_label_set_text(heading, tr("trackmenu_cast"));
 	lv_obj_add_style(heading, &theme_style_text, 0);
-	lv_obj_set_style_text_font(heading, &font_ui_24, 0);
-	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 10);
+	lv_obj_set_style_text_font(heading, &font_ui_20, 0);
+	lv_obj_align(heading, LV_ALIGN_TOP_LEFT, cfg->padding, cfg->padding + cfg->top_bar_height + 12);
+	// One line that ends before the close button, however long the language is.
+	lv_label_set_long_mode(heading, LV_LABEL_LONG_DOT);
+	lv_obj_set_size(heading, cfg->screen_width - 2 * cfg->padding - settingsrow_corner_button_size(cfg) - 4,
+					lv_font_get_line_height(&font_ui_20));
 
 	lv_obj_t *cancel = lv_btn_create(cast_layer);
 	settingsrow_place_corner_button(cancel, cfg, 0);
