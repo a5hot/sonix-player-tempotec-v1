@@ -1230,7 +1230,10 @@ static void gapless_hold(snd_pcm_t *pcm, int channels, int rate, int bits, snd_p
 // back. See above. A rate of zero -- a decoder that did not say -- counts as
 // one of the ordinary ones: the old behaviour is the one to keep when there is
 // nothing to decide it on.
-static bool pcm_restart_in_place(int rate) { return rate <= PCM_RESTART_MAX_RATE; }
+//
+// Only the built-in DAC does this; a USB card is a different driver and clock,
+// and closing it costs a DAC its lock, which is a click or a relay.
+static bool pcm_restart_in_place(int rate) { return rate <= PCM_RESTART_MAX_RATE || output_is_usb(); }
 
 // A manual skip (next, previous, a track picked from a list) ends the track
 // early, and the old queue must not be heard. The card is still not closed for
@@ -1691,9 +1694,10 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 	// Asked of bluetooth.c and not guessed: it is the side that hears the
 	// AudioSink notifications, and its answer is a read of two booleans.
 	if (bluetooth && !bluetooth_audio_active()) {
-		fprintf(stderr, "audio: '%s' has no sink any more; the jack takes it back\n", device);
+		fprintf(stderr, "audio: '%s' has no sink any more; the wired output takes it back\n", device);
 		audio_set_output_device(NULL);
-		snprintf(device, sizeof(device), "%s", AUDIO_DEFAULT_PCM);
+		// The jack, or the DAC in the USB-C port; see audio_set_output_device().
+		audio_get_output_device(device, sizeof(device));
 		bluetooth = false;
 	}
 
@@ -5791,6 +5795,14 @@ double audio_ab_b(void) {
 // ---------------------------------------------------------------------------
 
 void audio_set_output_device(const char *pcm) {
+	// No device named means "the wired output", and with a DAC in the USB-C port
+	// that is the port and not the jack. Bluetooth hands the sound back this way
+	// whenever its headphones go, and usbaudio_poll() only routes on a plug or
+	// an unplug: naming the jack here left the DAC connected and silent.
+	char usb[32];
+	if ((!pcm || !pcm[0]) && usbaudio_output_pcm(usb, sizeof(usb))) {
+		pcm = usb;
+	}
 	pthread_mutex_lock(&output_lock);
 	char before[sizeof(output_pcm)];
 	snprintf(before, sizeof(before), "%s", output_pcm);

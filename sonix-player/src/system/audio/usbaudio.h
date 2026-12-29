@@ -39,6 +39,10 @@ bool usbaudio_handover_pending(void);
 // Whether the sound is going out over the port right now.
 bool usbaudio_active(void);
 
+// The PCM name of the USB card in use ("plughw:1,0"), for whoever hands the
+// sound back to "the wired output". False, and `out` empty, without one.
+bool usbaudio_output_pcm(char *out, size_t out_size);
+
 // Called on the GUI thread as a DAC takes over the output (true) or leaves it
 // (false), after its first level and before the route moves. Returning true
 // says the change has been dealt with, and the usual notice is not shown. A DAC
