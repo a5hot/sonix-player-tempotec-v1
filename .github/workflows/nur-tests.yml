@@ -37,7 +37,7 @@ jobs:
             targets: >-
               devoptions volume-overlay liquidglass-ui jellyfin-ui sdhealth playbutton musicsettings-rows
               powersound-ui statusbar-ui corners edge-lock home-swipe playerdeck iconset-ui ytmusic-ui
-              stockkeys-ui tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui
+              stockkeys-ui tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui quickpanel-layout
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev

@@ -13,6 +13,7 @@ sys.dont_write_bytecode=True
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import drv
 SILENT='1000 110 1000 110'
+OTHER=dict(vid='1234',pid='5678',product='USB Audio DAC')
 class Dac:
     """The folder webemu_alsa.c reads in place of /sys."""
     def __init__(s,run):
@@ -79,7 +80,7 @@ def main():
             def shot(n): e.shot(n); shutil.copy(f'{e.run}/{n}.png',f'{a.out}/{name}_{n}.png')
             if name=='boot':
                 e,secs=go(); report('first picture, nothing connected',secs); e.close()
-                dac.fault(SILENT); dac.plug(); e,secs=go(); report('first picture, silent DAC on the port',secs)
+                dac.fault(SILENT); dac.plug(**OTHER); e,secs=go(); report('first picture, silent DAC on the port',secs)
                 report('using the player after that',longest_gap(e,8))
             else: e,_=go(); time.sleep(2); body(e,dac,shot)
             if not e.alive(): print('DIED',name); bad.append(name)
@@ -87,20 +88,24 @@ def main():
             if e:
                 open(f'{a.out}/{name}.log','w').write(e.log()); e.close()
             shutil.rmtree(top,ignore_errors=True)
+    def mojo(e,dac,shot):
+        dac.plug(); time.sleep(2.2); shot('ask'); e.tap(170,235,wait=1); shot('answered')
+        dac.unplug(); time.sleep(4.5); shot('unplugged'); dac.plug(); time.sleep(1); shot('again')
+        report('Mojo 2 plugged in twice',longest_gap(e,4))
     def healthy(e,dac,shot):
-        dac.plug(); time.sleep(.7); shot('connected'); report('healthy DAC plugged in',longest_gap(e,4))
+        dac.plug(**OTHER); time.sleep(.7); shot('connected'); report('healthy DAC plugged in',longest_gap(e,4))
         dac.unplug(); time.sleep(1.2); shot('unplugged')
     def silent(e,dac,shot):
-        dac.fault(SILENT); dac.plug(); report('silent DAC plugged in',longest_gap(e,8)); shot('after')
+        dac.fault(SILENT); dac.plug(**OTHER); report('silent DAC plugged in',longest_gap(e,8)); shot('after')
     def slow(e,dac,shot):
-        dac.fault('60 0 0 0'); dac.plug(); report('DAC that answers slowly',longest_gap(e,12)); shot('after')
+        dac.fault('60 0 0 0'); dac.plug(**OTHER); report('DAC that answers slowly',longest_gap(e,12)); shot('after')
     def unpause(e,dac,shot):
-        dac.plug(); time.sleep(5); play_first_track(e); shot('playing')
-        if 'playing' not in e.log(): print('NOT PLAYING'); bad.append('no track')
+        dac.plug(**OTHER); time.sleep(5); play_first_track(e); shot('playing')
+        if "PCM open on 'plughw:1" not in e.log(): print('NOT PLAYING'); bad.append('no track')
         e.key('play'); time.sleep(6.5); shot('paused') # past PAUSED_DEVICE_CLOSE_MS
         for _ in range(4): e.tap(22,48)
         shot('home'); dac.fault(SILENT); e.key('play',wait=.1)
         report('play pressed, DAC stopped answering',longest_gap(e,14)); shot('after')
-    scene('boot',None); scene('healthy',healthy); scene('silent',silent); scene('slow',slow); scene('unpause',unpause)
+    scene('boot',None); scene('mojo',mojo); scene('healthy',healthy); scene('silent',silent); scene('slow',slow); scene('unpause',unpause)
     sys.exit(bool(bad))
 if __name__=='__main__': main()

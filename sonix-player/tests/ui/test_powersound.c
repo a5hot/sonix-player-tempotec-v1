@@ -53,6 +53,7 @@ void switcher_set_back_guard_peek(lv_obj_t *screen, bool (*handler)(void)) {
 void switch_screen(lv_obj_t *screen) { lv_screen_load(screen); }
 
 void power_set_charge_limit(int value) { (void)value; }
+void input_set_skip_lock(bool on) { (void)on; }
 bool power_charge_limit_supported(void) { return false; }
 void power_set_auto_off(bool enabled, uint32_t minutes) { (void)enabled; (void)minutes; }
 void power_set_standby_enabled(bool enabled) { (void)enabled; }
