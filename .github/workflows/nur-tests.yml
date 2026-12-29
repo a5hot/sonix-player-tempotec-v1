@@ -23,21 +23,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: audio and system
+          - part: audio
             targets: >-
-              dacmode usbhost usbdac-eq usbdac-latency usbdac-gadget swvolume volumereadout volumestep eq
-              crossfade tags radioflac powersound power-display touch-wake sysserver system-devmode-ui
-              otauto-ui batteryprofile batteryhistory batteryguard sdbench bluetooth btvolume btafh
+              dacmode usbhost usbdac-eq usbdac-latency usbdac-gadget swvolume volumereadout volumestep eq crossfade tags radioflac powersound
+          - part: system
+            targets: >-
+              power-display touch-wake sysserver system-devmode-ui otauto-ui batteryprofile batteryhistory batteryguard sdbench bluetooth btvolume btafh
           - part: network
             targets: >-
               castplay dlnacast dlnacastdesc jellyfin jellyfinkeep qobuz qobuzdl tidal soundcloud radio-store
-              subsonic-all subsonicdl http-stream networkmusic lrclib genius artsearch wifitransfer
-              listeningstats playback-state btreceiver-session podcastrss podcastcatcher
+          - part: network 2
+            targets: >-
+              subsonic-all subsonicdl http-stream networkmusic lrclib genius artsearch wifitransfer listeningstats playback-state btreceiver-session podcastrss podcastcatcher
           - part: pages
             targets: >-
-              devoptions volume-overlay liquidglass-ui jellyfin-ui sdhealth playbutton musicsettings-rows
-              powersound-ui statusbar-ui corners edge-lock home-swipe playerdeck iconset-ui ytmusic-ui
-              stockkeys-ui tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui quickpanel-layout
+              devoptions volume-overlay liquidglass-ui jellyfin-ui sdhealth playbutton musicsettings-rows powersound-ui
+          - part: pages 2
+            targets: >-
+              statusbar-ui corners edge-lock home-swipe playerdeck iconset-ui ytmusic-ui stockkeys-ui
+          - part: pages 3
+            targets: >-
+              tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui quickpanel-layout
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
