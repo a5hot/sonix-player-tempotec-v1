@@ -38,6 +38,10 @@ void webemu_notify_screen(bool on);
 void webemu_notify_volume(int percent);
 void webemu_notify_power(const char *action);
 
+/* `real`, or `name` under SONIX_EMU_SYS when that is set: a folder standing in
+ * for the parts of /sys the USB-C port is read from. See webemu_alsa.c. */
+const char *webemu_sys(const char *name, const char *real);
+
 /* Audio PCM streaming to browser Web Audio API (interleaved S16LE). */
 int webemu_get_volume_percent(void);
 void webemu_send_audio_pcm(uint32_t sample_rate, uint16_t channels, const int16_t *samples, size_t frame_count);

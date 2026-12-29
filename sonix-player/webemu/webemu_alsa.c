@@ -4,9 +4,64 @@
 #include "webemu.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+/* A pretend USB DAC, for tools/nur-emu/usbdac.py.
+ *
+ * With SONIX_EMU_SYS set, the USB-C port is read from that folder instead of
+ * /sys: sound/cardN with a pcmCND0p beside it is a sound card, and usb/1-1 the
+ * device behind it. The card has one volume control, 0..127 over -127..0 dB.
+ *
+ * SONIX_EMU_SYS/fault makes it misbehave, and is read at every call:
+ *     <mixer delay ms> <mixer error> <open delay ms> <open error>
+ * The errors are errno numbers, 0 for none. A device that is on the bus and
+ * does not answer is "1000 110 1000 110": every transfer waits out the
+ * kernel's one-second timeout and fails with ETIMEDOUT. */
+const char *webemu_sys(const char *name, const char *real) {
+	static _Thread_local char ring[8][PATH_MAX];
+	static _Thread_local unsigned at;
+	const char *root = getenv("SONIX_EMU_SYS");
+	if (!root || !root[0]) {
+		return real;
+	}
+	char *out = ring[at++ % 8];
+	snprintf(out, PATH_MAX, "%s/%s", root, name);
+	return out;
+}
+
+static int emu_dac_wait(bool open) {
+	int v[4] = {0, 0, 0, 0};
+	FILE *f = fopen(webemu_sys("fault", "/nonexistent"), "r");
+	if (f) {
+		if (fscanf(f, "%d %d %d %d", &v[0], &v[1], &v[2], &v[3]) != 4) {
+			memset(v, 0, sizeof(v));
+		}
+		fclose(f);
+	}
+	if (v[open ? 2 : 0] > 0) {
+		usleep((useconds_t)v[open ? 2 : 0] * 1000);
+	}
+	return -v[open ? 3 : 1];
+}
+
+/* Whether "hw:N" or "plughw:N,0" is a card of that folder. */
+static bool emu_dac_present(const char *pcm) {
+	const char *colon = pcm ? strchr(pcm, ':') : NULL;
+	if (!colon || !getenv("SONIX_EMU_SYS")) {
+		return false;
+	}
+	char path[64];
+	snprintf(path, sizeof(path), "sound/card%d", atoi(colon + 1));
+	return access(webemu_sys(path, ""), F_OK) == 0;
+}
+
+#define EMU_DAC_CONTROL "PCM Playback Volume"
+#define EMU_DAC_MAX 127
+static long emu_dac_level = EMU_DAC_MAX;
 
 struct snd_pcm {
 	char name[128];
@@ -87,6 +142,12 @@ int snd_pcm_open(snd_pcm_t **pcm, const char *name, snd_pcm_stream_t stream, int
 	}
 	if (stream == SND_PCM_STREAM_CAPTURE) {
 		return -ENODEV;
+	}
+	if (getenv("SONIX_EMU_SYS") && name && strstr(name, "hw:")) {
+		int err = emu_dac_present(name) ? emu_dac_wait(true) : -ENODEV;
+		if (err < 0) {
+			return err;
+		}
 	}
 	snd_pcm_t *p = calloc(1, sizeof(*p));
 	if (!p) {
@@ -279,6 +340,11 @@ snd_pcm_sframes_t snd_pcm_writei(snd_pcm_t *pcm, const void *buffer, snd_pcm_ufr
 		done += n;
 	}
 
+	/* The browser's audio clock paces the emulator. Without one a track would be
+	 * over in a moment, so the pretend card takes as long as a real one. */
+	if (getenv("SONIX_EMU_SYS") && pcm->hw.rate > 0) {
+		usleep((useconds_t)((uint64_t)size * 1000000u / pcm->hw.rate));
+	}
 	return (snd_pcm_sframes_t)size;
 }
 
@@ -558,12 +624,15 @@ int snd_output_close(snd_output_t *output) {
 	return 0;
 }
 
-/* Control APIs: no CS43131 hardware mixer in the virtual web emulator. */
+/* Control APIs: no CS43131 hardware mixer in the virtual web emulator, only the
+ * pretend USB DAC's. */
 int snd_ctl_open(snd_ctl_t **ctl, const char *name, int mode) {
-	(void)ctl;
-	(void)name;
 	(void)mode;
-	return -ENOENT;
+	if (!ctl || !emu_dac_present(name)) {
+		return -ENOENT;
+	}
+	*ctl = calloc(1, sizeof(**ctl));
+	return *ctl ? 0 : -ENOMEM;
 }
 int snd_ctl_close(snd_ctl_t *ctl) {
 	free(ctl);
@@ -571,7 +640,7 @@ int snd_ctl_close(snd_ctl_t *ctl) {
 }
 int snd_ctl_elem_list(snd_ctl_t *ctl, snd_ctl_elem_list_t *list) {
 	(void)ctl;
-	if (list) list->count = 0;
+	if (list) list->count = 1;
 	return 0;
 }
 int snd_ctl_elem_list_alloc_space(snd_ctl_elem_list_t *obj, unsigned int entries) {
@@ -584,12 +653,21 @@ unsigned int snd_ctl_elem_list_get_count(const snd_ctl_elem_list_t *obj) { retur
 void snd_ctl_elem_list_get_id(const snd_ctl_elem_list_t *obj, unsigned int idx, snd_ctl_elem_id_t *ptr) {
 	(void)obj;
 	(void)idx;
-	if (ptr) memset(ptr, 0, sizeof(*ptr));
+	if (ptr) {
+		memset(ptr, 0, sizeof(*ptr));
+		ptr->iface = SND_CTL_ELEM_IFACE_MIXER;
+		snprintf(ptr->name, sizeof(ptr->name), EMU_DAC_CONTROL);
+	}
 }
 int snd_ctl_elem_info(snd_ctl_t *ctl, snd_ctl_elem_info_t *info) {
 	(void)ctl;
-	(void)info;
-	return -ENOENT;
+	if (strcmp(info->name, EMU_DAC_CONTROL) != 0) return -ENOENT;
+	info->type = SND_CTL_ELEM_TYPE_INTEGER;
+	info->writable = info->tlv_readable = 1;
+	info->count = 2;
+	info->min_val = 0;
+	info->max_val = EMU_DAC_MAX;
+	return 0;
 }
 int snd_ctl_elem_info_get_type(const snd_ctl_elem_info_t *obj) { return obj ? obj->type : 0; }
 int snd_ctl_elem_info_is_writable(const snd_ctl_elem_info_t *obj) { return obj ? obj->writable : 0; }
@@ -612,17 +690,19 @@ int snd_ctl_elem_tlv_read(snd_ctl_t *ctl, const snd_ctl_elem_id_t *id, unsigned 
 	(void)id;
 	(void)tlv;
 	(void)tlv_size;
-	return -ENOENT;
+	return 0; /* the scale is known below */
 }
 int snd_ctl_elem_read(snd_ctl_t *ctl, snd_ctl_elem_value_t *control) {
 	(void)ctl;
-	(void)control;
-	return -ENOENT;
+	int err = emu_dac_wait(false);
+	if (err == 0) control->values[0] = control->values[1] = emu_dac_level;
+	return err;
 }
 int snd_ctl_elem_write(snd_ctl_t *ctl, snd_ctl_elem_value_t *control) {
 	(void)ctl;
-	(void)control;
-	return -ENOENT;
+	int err = emu_dac_wait(false);
+	if (err == 0) emu_dac_level = control->values[0];
+	return err;
 }
 void snd_ctl_elem_value_set_id(snd_ctl_elem_value_t *obj, const snd_ctl_elem_id_t *ptr) {
 	(void)obj;
@@ -636,28 +716,22 @@ long snd_ctl_elem_value_get_integer(const snd_ctl_elem_value_t *obj, unsigned in
 }
 int snd_tlv_get_dB_range(unsigned int *tlv, long rangemin, long rangemax, long *min, long *max) {
 	(void)tlv;
-	(void)rangemin;
-	(void)rangemax;
-	(void)min;
-	(void)max;
-	return -ENOENT;
+	*min = (rangemin - EMU_DAC_MAX) * 100;
+	*max = (rangemax - EMU_DAC_MAX) * 100;
+	return 0;
 }
 int snd_tlv_convert_from_dB(unsigned int *tlv, long rangemin, long rangemax, long db_gain, long *value, int xdir) {
 	(void)tlv;
-	(void)rangemin;
-	(void)rangemax;
-	(void)db_gain;
-	(void)value;
-	(void)xdir;
-	return -ENOENT;
+	long v = EMU_DAC_MAX + (db_gain + (xdir > 0 ? 0 : -99)) / 100; /* 1 dB a step */
+	*value = v < rangemin ? rangemin : v > rangemax ? rangemax : v;
+	return 0;
 }
 int snd_tlv_convert_to_dB(unsigned int *tlv, long rangemin, long rangemax, long volume, long *db_gain) {
 	(void)tlv;
 	(void)rangemin;
 	(void)rangemax;
-	(void)volume;
-	(void)db_gain;
-	return -ENOENT;
+	*db_gain = (volume - EMU_DAC_MAX) * 100;
+	return 0;
 }
 
 #endif /* HOST_WEB_EMU */

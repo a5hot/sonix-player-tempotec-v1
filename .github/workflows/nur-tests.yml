@@ -1,0 +1,56 @@
+name: Nur tests
+
+# The tests of what this branch adds, and the emulator against a pretend USB
+# DAC. Runs here because nothing is built on the owner's own machines.
+on:
+  push:
+    branches: [nur, 'work/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nur-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
+      - name: Tests
+        working-directory: sonix-player/tests
+        run: |
+          set +e
+          failed=''
+          for t in dacmode usbhost usbdac-eq swvolume volumereadout volume-overlay eq devoptions \
+                   castplay dlnacast dlnacastdesc sysserver tags liquidglass-ui jellyfin jellyfinkeep \
+                   jellyfin-ui subsonic qobuz tidal radio soundcloud stats sdhealth batteryprofile \
+                   stockkeys playbutton system-devmode otauto musicsettings-rows main_menu screensaver \
+                   chargescreen lyricsearch powersound powersound-ui crossfade ytmusic btreceiver-session; do
+            grep -qE "^([a-z0-9_ -]+ )?$t( [a-z0-9_ -]+)?:" Makefile || { echo "no target $t"; continue; }
+            if make -j4 BUILD=/tmp/sonix-tests "$t" > "/tmp/$t.log" 2>&1; then echo "ok   $t"
+            else echo "FAIL $t"; tail -25 "/tmp/$t.log"; failed="$failed $t"; fi
+          done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
+      - name: Build the emulator
+        working-directory: sonix-player
+        run: make -j4 web-emu > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log; exit 1; }
+      - name: A USB DAC that does not answer
+        run: python3 tools/nur-emu/usbdac.py /tmp/shots
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-shots
+          path: /tmp/shots
+          if-no-files-found: ignore

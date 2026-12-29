@@ -21,6 +21,14 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef HOST_WEB_EMU
+// The emulator's port is a folder that a test can fill (webemu_alsa.c).
+#include "webemu.h"
+#define SOUND_CLASS webemu_sys("sound", "/sys/class/sound")
+#define USB_AUDIO_BUS webemu_sys("usb", "/sys/bus/usb/devices")
+#define TCS1421_CFG webemu_sys("tcs1421_cfg", "/sys/devices/platform/tcs1421/tcs1421_cfg")
+#endif
+
 #ifndef TYPEC_PORT_TYPE
 #define TYPEC_PORT_TYPE "/sys/class/typec/port0/port_type"
 #endif

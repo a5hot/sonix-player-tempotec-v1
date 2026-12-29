@@ -14,6 +14,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef HOST_WEB_EMU
+#include "webemu.h"
+#define USBHOST_TCS_CFG webemu_sys("tcs1421_cfg", "/sys/devices/platform/tcs1421/tcs1421_cfg")
+#define USBHOST_PLATFORM_DEVICES webemu_sys("platform", "/sys/bus/platform/devices")
+#define USBHOST_USB_BUS webemu_sys("usb", "/sys/bus/usb/devices")
+#endif
+
 #ifndef USBHOST_TCS_CFG
 #define USBHOST_TCS_CFG "/sys/devices/platform/tcs1421/tcs1421_cfg"
 #endif
