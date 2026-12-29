@@ -34,10 +34,10 @@ class Emu:
         except (EOFError,OSError): pass
     def cmd(s,l): s.c.sendall((l+'\n').encode())
     def tap(s,x,y,hold=.07,wait=.7): s.cmd(f'P {x} {y} 1'); time.sleep(hold); s.cmd(f'P {x} {y} 0'); time.sleep(wait)
-    def drag(s,x0,y0,x1,y1,t=.3,wait=.7,release=True):
+    def drag(s,x0,y0,x1,y1,t=.3,wait=.7,release=True,rest=.05): # rest=.5: the page does not coast on
         s.cmd(f'P {x0} {y0} 1'); n=max(4,int(t/.02))
         for i in range(1,n+1): time.sleep(t/n); s.cmd(f'P {x0+(x1-x0)*i//n} {y0+(y1-y0)*i//n} 1')
-        if release: time.sleep(.05); s.cmd(f'P {x1} {y1} 0')
+        if release: time.sleep(rest); s.cmd(f'P {x1} {y1} 0')
         time.sleep(wait)
     def key(s,k,hold=.08,wait=.7): s.cmd(f'K {k} 1'); time.sleep(hold); s.cmd(f'K {k} 0'); time.sleep(wait)
     def img(s):

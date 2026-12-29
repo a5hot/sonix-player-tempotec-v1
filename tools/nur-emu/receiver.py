@@ -49,8 +49,8 @@ try:
     e.tap(120,222,wait=3); shot('6_chosen')
     e.tap(120,285); check('play switches the receiver on, then sends the track',
                           until(lambda:'Play' in acts()) and acts()==['PowerOn','SetAVTransportURI','Play'])
-    time.sleep(4); shot('7_casting'); e.drag(120,280,120,120,wait=1.2); shot('8_rows')
-    e.tap(120,198); check('the row switches it off',until(lambda:acts()[-1]=='PowerStandby'))
+    time.sleep(4); shot('7_casting'); e.drag(120,280,120,120,wait=1.2,rest=.5); shot('8_rows')
+    e.tap(120,283); check('the row switches it off',until(lambda:acts()[-1]=='PowerStandby'))
     time.sleep(4); shot('9_off'); check('and it stays off',amp.power=='STANDBY' and acts()[-1]=='PowerStandby')
 finally:
     open(f'{out}/{lang}.log','w').write(e.log()); e.close(); amp.stop(); shutil.rmtree(top,ignore_errors=True)
