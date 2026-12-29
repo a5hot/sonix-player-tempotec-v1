@@ -1865,6 +1865,7 @@ static snd_pcm_t *open_pcm_device_now(int channels, int sample_rate, int bits_pe
 					device, snd_strerror(err), attempts);
 		}
 	} else if (err < 0 && usb_route) {
+		if (usb_not_answering(err) && usbaudio_active() && !pcm_power_sound) usbaudio_note_silent();
 		fprintf(stderr, "audio: '%s' would not open (%s after %d attempts); the track waits for it rather than "
 						"playing to the jack\n",
 				device, snd_strerror(err), attempts);

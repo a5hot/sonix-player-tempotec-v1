@@ -50,6 +50,7 @@
 #include "src/system/library/library.h"
 #include "src/system/audio/eq.h"
 #include "src/system/audio/dacmode.h"
+#include "src/system/audio/usbaudio.h"
 #include "src/system/audio/replaygain.h"
 #include "src/system/device/led.h"
 #include "src/system/device/system.h"
@@ -2722,7 +2723,13 @@ static void lineout_applied(void) {
 
 static void lineout_confirmed(void *user) {
 	(void)user;
-	lineout_set(true);
+	// With a DAC that is known to want it, this is worth remembering: next time
+	// it comes on by itself.
+	if (usbaudio_known_line_dac()) {
+		dacmode_set_enabled(true);
+	} else {
+		lineout_set(true);
+	}
 	lineout_applied();
 }
 

@@ -15,6 +15,10 @@
 // cannot tell the two apart; the user can, once, by switching the mode on with
 // the DAC connected.
 //
+// Except for a DAC that says itself what it is: a Chord one (see
+// usbaudio_known_line_dac()) is asked about when it is first connected, and
+// tapping Line out with it connected is the same answer.
+//
 // Everything here runs on the GUI thread.
 
 // Connects to usbaudio.c. After the saved volume levels are loaded: a DAC that

@@ -304,6 +304,7 @@ long config_get_int(const char *section, const char *key, long fallback) {
 	}
 	return fallback;
 }
+void config_set(const char *s, const char *k, const char *v) { (void)s; (void)k; (void)v; }
 const char *config_get(const char *section, const char *key, const char *fallback) {
 	(void)section;
 	(void)key;

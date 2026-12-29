@@ -51,6 +51,14 @@ bool usbaudio_active(void);
 // sound back to "the wired output". False, and `out` empty, without one.
 bool usbaudio_output_pcm(char *out, size_t out_size);
 
+// Whether the DAC in use is one known to have its volume on the DAC itself and
+// to want the whole signal: Chord's. Its own USB volume control is never written.
+bool usbaudio_known_line_dac(void);
+
+// The playback thread could not open the DAC because it did not answer. The next
+// poll tells the user.
+void usbaudio_note_silent(void);
+
 // Called on the GUI thread as a DAC takes over the output (true) or leaves it
 // (false), after its first level and before the route moves. Returning true
 // says the change has been dealt with, and the usual notice is not shown. A DAC

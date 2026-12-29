@@ -96,6 +96,7 @@ long alsa_volume_gain_db100(int percent) { return (percent - 100) * 50; }
 void volume_profile_set_output(volume_output_t out) { assert(out == VOLUME_OUTPUT_USB); }
 void swvolume_set_usb_gain(long db100, bool mute) { (void)db100; (void)mute; }
 void swvolume_clear_usb_gain(void) {}
+void config_set(const char *s, const char *k, const char *v) { (void)s; (void)k; (void)v; }
 const char *config_get(const char *s, const char *k, const char *d) { (void)s; (void)k; return d; }
 bool config_get_bool(const char *s, const char *k, bool d) { (void)s; (void)k; return d; }
 long config_get_int(const char *s, const char *k, long d) { (void)s; (void)k; return d; }
@@ -173,6 +174,15 @@ int main(void) {
 	assert(!usbaudio_active());
 	poll_until_active(1000);
 	assert(usbaudio_has_volume_control() && strstr(popup, "usbaudio_connected"));
+	gone();
+
+	// A Chord: its volume is on the DAC, and not one transfer is spent on it.
+	writes = 0;
+	plug(); put("usb/1-1/idVendor", "245f\n");
+	poll_until_active(1000);
+	usbaudio_apply_volume(100);
+	assert(usbaudio_known_line_dac() && !usbaudio_has_volume_control() && writes == 0);
+	assert(unlink(at("usb/1-1/idVendor")) == 0);
 	gone();
 
 	// At start-up a healthy card has the sound before the wait is over.

@@ -92,6 +92,7 @@
 // left alone.
 #define COMPAT_SECTION "usb"
 #define COMPAT_KEY "compat_48k"
+#define COMPAT_HINTED_KEY "compat_hinted_id" // the DAC the hint was last shown for
 
 static atomic_int active_card = -1;		// the USB card in use, -1 when none
 // Cleared by the first poll. A card already on the port at boot was not
@@ -106,6 +107,7 @@ static bool first_poll = true;
 // torn string. -1 means nothing pending, 0 and 1 the value.
 static atomic_int compat_pending = -1;
 static atomic_bool compat_save_pending;
+static atomic_bool silent_noted; // the playback thread's, shown by the poll
 
 static char usb_bus[32];			// the bus device that card is on, "1-1"
 static char active_name[64];			// its id, for the interface
@@ -1323,6 +1325,20 @@ static void announce_card_gone(void);
 // are the thread's until it says TAKEOVER_DONE. The sound stays where it was.
 // ---------------------------------------------------------------------------
 
+// Chord Electronics. Every DAC of theirs with this descriptor -- Mojo, Mojo 2,
+// Hugo -- has its volume on the DAC and is meant to be fed the whole signal. Its
+// own control is never written to: if the USB one moves the one on the DAC, the
+// player's 100 would turn the headphones on the far end up to full.
+#define USB_VENDOR_CHORD "245f"
+static bool known_line_dac;
+
+static bool bus_device_is_chord(const char *bus) {
+	char path[PATH_MAX], vendor[16];
+	snprintf(path, sizeof(path), "%s/%s/idVendor", USB_AUDIO_BUS, bus);
+	read_attr_line(path, vendor, sizeof(vendor));
+	return strcmp(vendor, USB_VENDOR_CHORD) == 0;
+}
+
 enum { TAKEOVER_IDLE, TAKEOVER_RUNNING, TAKEOVER_DONE };
 static atomic_int takeover_state = TAKEOVER_IDLE;
 static int takeover_card = -1;
@@ -1332,8 +1348,17 @@ static bool takeover_quiet; // it was there when the player started: no notice
 
 static void *takeover_main(void *arg) {
 	(void)arg;
-	find_volume_control(takeover_card);
-	probe_control_floor(takeover_card);
+	known_line_dac = takeover_bus[0] && bus_device_is_chord(takeover_bus);
+	if (known_line_dac) {
+		// The samples carry the level, when it is not 100. Nothing to ask.
+		volume_control[0] = '\0';
+		usb_ctl_floor_db = LONG_MIN;
+		device_silent = false;
+		fprintf(stderr, "usbaudio: a Chord DAC; its own volume is left alone\n");
+	} else {
+		find_volume_control(takeover_card);
+		probe_control_floor(takeover_card);
+	}
 	atomic_store(&takeover_state, TAKEOVER_DONE);
 	return NULL;
 }
@@ -1384,6 +1409,9 @@ void usbaudio_poll(void) {
 	// A compatibility change made from the playback thread (audio.c's fallback)
 	// is written to the config and its file here, on the thread they belong to.
 	usbaudio_flush_compat();
+	if (atomic_exchange(&silent_noted, false)) {
+		gui_notify_popup_long("usbaudio_silent");
+	}
 
 	// Whether this is the poll the player just started on. Taken here and
 	// cleared at once, so it survives the early returns below: a card that was
@@ -1555,6 +1583,10 @@ void usbaudio_poll(void) {
 
 bool usbaudio_active(void) { return active_card >= 0; }
 
+bool usbaudio_known_line_dac(void) { return active_card >= 0 && known_line_dac; }
+
+void usbaudio_note_silent(void) { atomic_store(&silent_noted, true); }
+
 bool usbaudio_output_pcm(char *out, size_t out_size) {
 	if (!out || out_size == 0) {
 		return false;
@@ -1702,11 +1734,15 @@ static void announce_card(bool compat) {
 		snprintf(text, sizeof(text), "%s", tr("usbaudio_connected_plain"));
 	}
 
-	// The one moment the compatibility hint is any use. Saying it on every
-	// attach would be nagging the owners of DACs that work perfectly; saying
-	// it only when a stream has already failed is too late to be read before
-	// the track has stopped.
-	if (!compat) {
+	// The one moment the compatibility hint is any use: said only when a stream
+	// has already failed it is too late to be read before the track has stopped.
+	// Once for each DAC, though. On every attach it is nagging the owners of
+	// those that work perfectly.
+	char id[64];
+	if (!compat && usbaudio_card_identity(id, sizeof(id), name, sizeof(name)) &&
+		strcmp(config_get(COMPAT_SECTION, COMPAT_HINTED_KEY, ""), id) != 0) {
+		config_set(COMPAT_SECTION, COMPAT_HINTED_KEY, id);
+		config_save();
 		size_t used = strlen(text);
 		snprintf(text + used, sizeof(text) - used, " %s", tr("usbaudio_compat_hint"));
 	}
