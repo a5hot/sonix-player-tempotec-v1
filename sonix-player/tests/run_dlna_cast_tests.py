@@ -631,11 +631,12 @@ class CastTests(unittest.TestCase):
         self.power("1")
         self.driver.send("switch 0")
         self.driver.expect("SWITCH")
+        # The page shows the change at once; the receiver hears it a moment later.
+        self.last_action("PowerStandby")
         self.power("0")
-        with self.renderer.lock:
-            self.assertEqual(self.renderer.actions[-1], "PowerStandby")
         self.driver.send("switch 1")
         self.driver.expect("SWITCH")
+        self.last_action("PowerOn")
         self.power("1")
 
     def test_only_a_receiver_has_a_power_switch(self):
@@ -645,6 +646,16 @@ class CastTests(unittest.TestCase):
             self.driver.send("power")
             self.assertEqual(self.driver.expect("POWER"), "-1")
             time.sleep(0.1)
+
+    def last_action(self, wanted, timeout=8):
+        deadline = time.time() + timeout
+        while True:
+            with self.renderer.lock:
+                seen = self.renderer.actions[-1]
+            if seen == wanted:
+                return
+            self.assertLess(time.time(), deadline, f"the last action stayed {seen}")
+            time.sleep(0.05)
 
     def power(self, wanted, timeout=8):
         deadline = time.time() + timeout

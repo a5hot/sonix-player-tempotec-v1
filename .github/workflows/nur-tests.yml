@@ -43,7 +43,7 @@ jobs:
               statusbar-ui corners edge-lock home-swipe playerdeck iconset-ui ytmusic-ui stockkeys-ui
           - part: pages 3
             targets: >-
-              tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui quickpanel-layout
+              tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui
     steps:
       - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
