@@ -56,7 +56,8 @@ came back with the last song.
 1.8.0.3 was released on 2026-12-28; its image was checked the same way. It has not
 been installed on the player yet.
 
-1.8.0.4 has not been on a player yet. To look at on the real gear: the question
+1.8.0.4 was released on 2026-12-29; its image was checked the same way. It has not
+been on a player yet. To look at on the real gear: the question
 about the Mojo 2 on first connect, play and pause with the Mojo 2 switched off,
 and whether play brings the Denon out of standby.
 
