@@ -45,7 +45,7 @@ jobs:
             targets: >-
               tidal-ui soundcloud-ui networkmusic-ui batteryprofile-ui fwupdate-ui
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
       - name: Fetch LVGL
         run: make -C sonix-player -n web-emu > /dev/null
@@ -65,7 +65,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
       - name: Build the emulator
         working-directory: sonix-player
@@ -73,7 +73,7 @@ jobs:
       - name: A USB DAC that does not answer
         run: python3 tools/nur-emu/usbdac.py /tmp/shots
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: emulator-shots
           path: /tmp/shots
@@ -83,7 +83,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y python3-pil libfreetype-dev libopusfile-dev libwavpack-dev
       - name: Build the emulator
         working-directory: sonix-player
@@ -95,7 +95,7 @@ jobs:
           for l in English Armenian; do python3 tools/nur-emu/receiver.py /tmp/shots $l || code=1; done
           exit $code
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: receiver-shots
           path: /tmp/shots

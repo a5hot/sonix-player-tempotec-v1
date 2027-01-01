@@ -85,8 +85,8 @@ shows the freeze with a pretend DAC whose transfers time out after a second
 | A DAC that takes 60 ms per transfer | 15.6 s | 0.6 s |
 | Play after a pause, DAC gone silent | 134.3 s | 0.8 s |
 
-Offered upstream as PR #624 (branch `usb-silent-dac`), measured there on its own
-`main` with the same result.
+Offered upstream as PR #624, measured there on its own `main` with the same
+result, and merged there; not in a release yet (1 Jan 2027).
 
 The restart is **not** explained. If it happens again: Developer options → Log
 to microSD, then read `.local/sonix_player.log`; a rising "rewrite N" there
@@ -109,7 +109,9 @@ the port controller drops it.
    2026-12-26 `upstream/main` conflicted with `nur` in 11 files: `FEATURES.md`,
    `Russian.ini`, `dlna_cast.c` and eight tests. `nur-release.yml` then opens
    an issue and builds nothing. It has not merged a real release yet.
-   That merge is done since 1.8.0.4, so the next one should be small.
+   That merge is done since 1.8.0.4. Tried again on 1 Jan 2027 without keeping
+   it: 12 files conflict (upstream added Vietnamese, Audiobookshelf and our
+   own #624).
 2. Offer Armenian and the art view upstream only if the owner wants it.
 3. `Tartarus6/sonix-player` PR #182 (look at the SD slot again when a card was
    swapped during standby) is open there and tried on a HiBy R1 only. Take it
